@@ -17,11 +17,13 @@
 // pnpm into the profile directory that anchors plugin resolution. No path is hardcoded.
 
 import { createRequire } from 'node:module'
-import fs from 'node:fs'
+import fs, { appendFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import z from '@deepseek-ai/schemastery'
+import { scopeOf, scopeChainOf } from '@deepseek-ai/dsh-scope'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 // Canonical <skill_content> renderer — the harness's own, exported by dsh-skill
 // (a required peer). Static import: no lazy wrapper, no fallback path.
@@ -31,6 +33,12 @@ import { renderSkillContent } from '@deepseek-ai/dsh-skill'
 // host-declared OPTIONAL peer (the host's own stats/projection packages depend
 // on it), declared in package.json peerDependencies + peerDependenciesMeta.
 import { ponytailStatsProjectionDefinition, parsePonytailStateRequest, PONYTAIL_STATE_PATH, recordedTestResult } from './metrics.js'
+// Host-contract adapters (this package, no new peers): scope→session binding and
+// the per-assembly level resolution that lets a subagent inherit its parent's
+// level, plus the section text provider that consumes both.
+import { createScopeRegistry } from './scope-registry.js'
+import { createSectionText } from './section-text.js'
+import { createSessionModePersistence } from './session-persist.js'
 
 const require = createRequire(import.meta.url)
 // The vendored upstream modules keep their CommonJS form (hooks/package.json pins
@@ -97,7 +105,7 @@ const COMMAND_HELP =
   `/ponytail status shows this profile's effective default and where it comes from; /ponytail reset drops this session's override; ` +
   `/ponytail default <mode> saves the upstream global default (${defaultFileHint()}), which a profile config.defaultMode can still override. ` +
   'One-shots: /ponytail-review, /ponytail-audit, /ponytail-debt, /ponytail-gain, /ponytail-help. ' +
-  "Deactivate with 'stop ponytail' or 'normal mode'. Session overrides reset when the process restarts."
+  "Deactivate with 'stop ponytail' or 'normal mode'. Session levels are saved: they survive a restart until reset or switched."
 
 function defaultFileHint() {
   // Upstream getConfigPath(): $XDG_CONFIG_HOME/ponytail/config.json, else
@@ -124,6 +132,10 @@ class ModeStore {
   }
   modeFor(key, fallback) {
     return this.overrides.get(key) ?? fallback
+  }
+  /** Raw override for a key, or undefined when the fallback would apply. */
+  peek(key) {
+    return key === null ? undefined : this.overrides.get(key)
   }
 }
 
@@ -217,12 +229,45 @@ export function apply(ctx, config = {}) {
   }
 
   const store = new ModeStore()
+  // Scope→session binding. `AssembleContext` carries only an opaque scope, so the
+  // section cannot name its session on its own; every published agent is bound here
+  // (child agents included), and `scopeChainOf` supplies the parent chain that lets
+  // a subagent inherit the level its parent session holds.
+  const registry = createScopeRegistry({ scopeOf })
+  // Session levels outlive the process: one JSON file under $DSH_HOME, atomic
+  // replace, corrupt file → no overrides. This is the only durable state the
+  // plugin writes, and only when a level actually changes.
+  const persistence = createSessionModePersistence({
+    filePath: path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'ponytail', 'session-modes.json'),
+  })
+  for (const [sessionId, mode] of persistence.restore()) store.set(sessionId, mode)
+  /** Set one session's level and make it durable. */
+  const remember = (sessionId, mode) => {
+    store.set(sessionId, mode)
+    persistence.record(sessionId, mode)
+    persistence.flush()
+  }
+  /** Drop one session's level everywhere. */
+  const forgetMode = sessionId => {
+    store.clear(sessionId)
+    persistence.clear(sessionId)
+    persistence.flush()
+  }
+  ctx.on('agent/created', ({ agent }) => registry.bind(agent))
+  // `agent/pre-step` is a waterfall: bind, then pass the chain through untouched.
+  ctx.on('agent/pre-step', ({ agent }, next) => {
+    registry.bind(agent)
+    return next()
+  })
   // Live-process last recorded test command, keyed exactly like ModeStore session
   // keys. In-memory only: no disk file, no new RPC writes, no custom session events,
   // and nothing durable — a restart loses it (the UI labels that explicitly).
   const lastTests = new Map()
   ctx.on('agent/disposed', ({ agent }) => {
+    // The durable level intentionally survives the session: reattaching the same
+    // session id later restores it. Only live-process state is dropped here.
     store.clear(sessionKey(agent))
+    registry.forget(scopeOf(agent.ctx))
     lastTests.delete(sessionKey(agent))
   })
   // Verified host contract (dsh-tools lib/index.js notifyResult ~3503): the event
@@ -246,11 +291,16 @@ export function apply(ctx, config = {}) {
   ctx.systemPrompt.section({
     name: 'ponytail',
     order: SECTION_ORDER,
-    text: (context) => {
-      const mode = store.modeFor(sessionKey(context?.scope), upstreamDefault())
-      if (mode === 'off') return ''
-      return getPonytailInstructions(mode)
-    },
+    // Resolution walks the assembly scope's chain, so a subagent inherits the level
+    // its parent session holds instead of falling back to the profile default.
+    text: createSectionText({
+      store,
+      registry,
+      chainOf: scopeChainOf,
+      fallback: upstreamDefault,
+      matcherPattern: () => process.env.PONYTAIL_SUBAGENT_MATCHER,
+      instructions: getPonytailInstructions,
+    }),
   })
 
   // Skill registration is unconditional and lives in THIS fiber — never inside the
@@ -384,10 +434,10 @@ export function apply(ctx, config = {}) {
             if (override) source = 'session override'
             else if (configured !== 'inherit') source = `profile config.defaultMode (${configured})`
             else source = 'default: PONYTAIL_DEFAULT_MODE / ponytail config file / full'
-            return { kind: 'success', text: `Ponytail: ${mode} — ${source}. Overrides last for this process only.` }
+            return { kind: 'success', text: `Ponytail: ${mode} — ${source}. This session's level is saved and survives a restart.` }
           }
           case 'reset': {
-            store.clear(sessionKey(agent))
+            forgetMode(sessionKey(agent))
             const mode = upstreamDefault()
             agent.inject(createUserMessage({
               content: [{ type: 'text', text: mode === 'off' ? 'PONYTAIL MODE OFF' : `PONYTAIL MODE CHANGED — level: ${mode}` }],
@@ -417,7 +467,7 @@ export function apply(ctx, config = {}) {
             // Bare invocation re-enables at the configured default; "off" stays off
             // until an explicit level arrives.
             const mode = parsed.mode === 'resume' ? (upstreamDefault() === 'off' ? 'full' : upstreamDefault()) : parsed.mode
-            store.set(sessionKey(agent), mode)
+            remember(sessionKey(agent), mode)
             agent.inject(createUserMessage({
               content: [{ type: 'text', text: mode === 'off' ? 'PONYTAIL MODE OFF' : `PONYTAIL MODE CHANGED — level: ${mode}` }],
               source: { kind: 'ponytail' },
@@ -521,6 +571,48 @@ export function apply(ctx, config = {}) {
     })
   })
 
+  // Diagnostics for the rc.5 smoke harness only: inert unless PONYTAIL_TEST_LOG is
+  // set, and it never alters an assembly or a decision.
+  if (process.env.PONYTAIL_TEST_LOG) {
+    const logFile = process.env.PONYTAIL_TEST_LOG
+    ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+      const result = await next()
+      try {
+        const sections = Array.isArray(result?.sections) ? result.sections : []
+        const ponytail = sections.find(section => section.name === 'ponytail')
+        const skillNames = (await ctx.skills.list()).map(skill => skill?.name).filter(Boolean)
+        appendFileSync(logFile, `${JSON.stringify({
+          event: 'assemble',
+          sections: sections.length,
+          hasPonytail: ponytail !== undefined,
+          rulesChars: typeof ponytail?.text === 'string' ? ponytail.text.length : 0,
+          skills: skillNames.filter(skillName => skillName.startsWith('ponytail')),
+        })}\n`)
+      } catch (error) {
+        appendFileSync(logFile, `${JSON.stringify({ event: 'assemble-error', message: String(error) })}\n`)
+      }
+      return result
+    })
+    ctx.on('agent/created', ({ agent }) => {
+      try {
+        appendFileSync(logFile, `${JSON.stringify({
+          event: 'agent-created',
+          commands: (commandContext?.commands?.list(agent) ?? []).map(command => command.name).filter(name => name.startsWith('ponytail')),
+        })}\n`)
+      } catch {}
+    })
+    ctx.on('agent/pre-step', ({ agent }, next) => {
+      try {
+        appendFileSync(logFile, `${JSON.stringify({
+          event: 'pre-step',
+          commands: (ctx.commands?.list(agent) ?? []).map(command => command.name).filter(name => name.startsWith('ponytail')),
+          sessionId: agent?.session?.id,
+        })}\n`)
+      } catch {}
+      return next()
+    })
+  }
+
   // Plain-text deactivation: ONLY a genuine human user message — role 'user' AND
   // source.kind 'user' (dsh-llm types/message.d.ts MessageSourceMap.user) — whose
   // whole text normalizes to "stop ponytail" / "normal mode" (upstream
@@ -529,7 +621,7 @@ export function apply(ctx, config = {}) {
   // before the step's request derives; `next()` exactly once.
   ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
     const deactivated = Array.isArray(messages) && messages.some(message => isDeactivationCommand(humanUserText(message)))
-    if (deactivated) store.set(sessionKey(agent), 'off')
+    if (deactivated) remember(sessionKey(agent), 'off')
     const decision = await next()
     if (deactivated && decision?.kind === 'enter') {
       return {
@@ -561,3 +653,4 @@ function humanUserText(message) {
   if (message?.role !== 'user' || message?.source?.kind !== 'user') return ''
   return messageText(message)
 }
+
