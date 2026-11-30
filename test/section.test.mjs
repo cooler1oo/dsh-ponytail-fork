@@ -22,6 +22,7 @@ function fixture({ overrides = {}, fallback = 'full', matcher, instructions = mo
     types: new Map([[child, 'subagent']]),
     sessionIdOf: scope => registry.ids.get(scope),
     agentTypeOf: scope => registry.types.get(scope),
+    sessionLineageOf: sessionId => (sessionId === undefined ? [] : [sessionId]),
   }
   const text = createSectionText({
     store,

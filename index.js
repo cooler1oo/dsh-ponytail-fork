@@ -581,12 +581,17 @@ export function apply(ctx, config = {}) {
         const sections = Array.isArray(result?.sections) ? result.sections : []
         const ponytail = sections.find(section => section.name === 'ponytail')
         const skillNames = (await ctx.skills.list()).map(skill => skill?.name).filter(Boolean)
+        const scopeKey = context?.scope
+        const chain = scopeChainOf(scopeKey)
         appendFileSync(logFile, `${JSON.stringify({
           event: 'assemble',
           sections: sections.length,
           hasPonytail: ponytail !== undefined,
           rulesChars: typeof ponytail?.text === 'string' ? ponytail.text.length : 0,
           skills: skillNames.filter(skillName => skillName.startsWith('ponytail')),
+          chain: chain.length,
+          chainSessions: chain.map(key => registry.sessionIdOf(key) ?? null),
+          ownSession: registry.sessionIdOf(scopeKey) ?? null,
         })}\n`)
       } catch (error) {
         appendFileSync(logFile, `${JSON.stringify({ event: 'assemble-error', message: String(error) })}\n`)

@@ -110,8 +110,12 @@ defaults.
 ### Subagents and the level they inherit
 
 A delegated subagent renders the same ruleset at **the level its parent session
-holds** — including `off`. Resolution walks the host's scope chain, so the nearest
+holds** — including `off`. Resolution walks the host's scope chain and then the
+session lineage recorded in the child's `header.parentSession`, so the nearest
 session override wins; a child never silently falls back to the profile default.
+(On DSH 0.2.2-rc.5 a child scope is not linked into its parent's scope chain —
+`scopeChainOf` returns one key — so the session lineage is the link that actually
+carries the level.)
 
 Upstream's agent-type filter is reproduced verbatim as an environment variable:
 

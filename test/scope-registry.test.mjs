@@ -4,9 +4,35 @@ import { createScopeRegistry } from '../scope-registry.js'
 
 const scopeOf = ctx => ctx?.scopeKey
 
-function agentOf({ scope, sessionId, preset, origin = 'subagent' }) {
-  return { ctx: { scopeKey: scope }, session: { id: sessionId, header: { meta: { agentPreset: preset, origin } } } }
+function agentOf({ scope, sessionId, preset, origin = 'subagent', parentSession }) {
+  return {
+    ctx: { scopeKey: scope },
+    session: {
+      id: sessionId,
+      header: parentSession === undefined
+        ? { meta: { agentPreset: preset, origin } }
+        : { meta: { agentPreset: preset, origin }, parentSession },
+    },
+  }
 }
+
+test('records the delegating session from the child header and walks the lineage', () => {
+  const registry = createScopeRegistry({ scopeOf })
+  registry.bind(agentOf({ scope: {}, sessionId: 's-parent', origin: 'startup' }))
+  registry.bind(agentOf({ scope: {}, sessionId: 's-child', parentSession: 's-parent' }))
+
+  assert.deepEqual(registry.sessionLineageOf('s-child'), ['s-child', 's-parent'])
+  assert.deepEqual(registry.sessionLineageOf('s-parent'), ['s-parent'])
+  assert.deepEqual(registry.sessionLineageOf('s-unknown'), [])
+  assert.deepEqual(registry.sessionLineageOf(undefined), [])
+})
+
+test('a lineage cycle cannot loop forever', () => {
+  const registry = createScopeRegistry({ scopeOf })
+  registry.bind(agentOf({ scope: {}, sessionId: 's-a', parentSession: 's-b' }))
+  registry.bind(agentOf({ scope: {}, sessionId: 's-b', parentSession: 's-a' }))
+  assert.deepEqual(registry.sessionLineageOf('s-a'), ['s-a', 's-b'])
+})
 
 test('binds a child scope to its session id and to the parent session', () => {
   const registry = createScopeRegistry({ scopeOf })

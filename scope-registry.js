@@ -19,7 +19,7 @@
  *
  * @param {object} options - wiring.
  * @param {(ctx: object) => ScopeKey | undefined} options.scopeOf - reads an agent's scope key.
- * @returns {{ bind(agent: object): void, sessionIdOf(scope?: ScopeKey): string | undefined, agentTypeOf(scope?: ScopeKey): string | undefined, scopeOfSession(sessionId: string): ScopeKey | undefined, forget(scope?: ScopeKey): void }} the registry handle.
+ * @returns {{ bind(agent: object): void, sessionIdOf(scope?: ScopeKey): string | undefined, agentTypeOf(scope?: ScopeKey): string | undefined, scopeOfSession(sessionId: string): ScopeKey | undefined, sessionLineageOf(sessionId?: string): string[], forget(scope?: ScopeKey): void }} the registry handle.
  */
 export function createScopeRegistry({ scopeOf }) {
   if (typeof scopeOf !== 'function') throw new TypeError('createScopeRegistry: scopeOf must be a function')
@@ -28,8 +28,10 @@ export function createScopeRegistry({ scopeOf }) {
   const sessionByScope = new WeakMap()
   /** @type {WeakMap<ScopeKey, string>} */
   const typeByScope = new WeakMap()
-  /** @type {Map<string, ScopeKey>} */
+  /** @type {Map<string, string>} */
   const scopeBySession = new Map()
+  /** @type {Map<string, string>} */
+  const parentBySession = new Map()
 
   /**
    * Record one live agent's scope. Safe to call repeatedly.
@@ -47,6 +49,14 @@ export function createScopeRegistry({ scopeOf }) {
     const meta = agent?.session?.header?.meta
     const agentType = meta?.agentPreset ?? meta?.origin
     if (typeof agentType === 'string' && agentType !== '') typeByScope.set(scope, agentType)
+    // A delegated child's scope is NOT linked into its parent's scope chain on this
+    // host (measured: `scopeChainOf` returns length 1 for the child), so scope
+    // ancestry alone cannot express delegation. The session header carries the
+    // link explicitly; record it here and let level resolution walk the sessions.
+    const parentSession = agent?.session?.header?.parentSession
+    if (typeof sessionId === 'string' && sessionId !== '' && typeof parentSession === 'string' && parentSession !== '') {
+      parentBySession.set(sessionId, parentSession)
+    }
   }
 
   /**
@@ -74,6 +84,25 @@ export function createScopeRegistry({ scopeOf }) {
   }
 
   /**
+   * The session lineage of one session: itself, then its delegating ancestors.
+   * Walks `header.parentSession`, guarded against a cycle and bounded.
+   *
+   * @param {string | undefined} sessionId - a live session id.
+   * @returns {string[]} nearest-first session ids, empty for an unknown session.
+   */
+  function sessionLineageOf(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return []
+    if (!scopeBySession.has(sessionId)) return []
+    const lineage = []
+    const seen = new Set()
+    for (let cursor = sessionId; cursor !== undefined && !seen.has(cursor); cursor = parentBySession.get(cursor)) {
+      seen.add(cursor)
+      lineage.push(cursor)
+    }
+    return lineage
+  }
+
+  /**
    * Drop one scope's mappings (agent disposal).
    *
    * @param {ScopeKey} [scope] - the scope to forget.
@@ -83,8 +112,11 @@ export function createScopeRegistry({ scopeOf }) {
     const sessionId = sessionByScope.get(scope)
     sessionByScope.delete(scope)
     typeByScope.delete(scope)
-    if (sessionId !== undefined) scopeBySession.delete(sessionId)
+    if (sessionId !== undefined) {
+      scopeBySession.delete(sessionId)
+      parentBySession.delete(sessionId)
+    }
   }
 
-  return { bind, sessionIdOf, agentTypeOf, scopeOfSession, forget }
+  return { bind, sessionIdOf, agentTypeOf, scopeOfSession, sessionLineageOf, forget }
 }

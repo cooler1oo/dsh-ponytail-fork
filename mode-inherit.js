@@ -24,7 +24,7 @@ const V8_PATTERN_TIMEOUT_MS = 50
  *
  * @param {object} input - resolution inputs.
  * @param {{ peek(key: string): string | undefined, modeFor(key: string, fallback: string): string }} input.store - session overrides.
- * @param {{ sessionIdOf(scope?: ScopeKey): string | undefined, agentTypeOf(scope?: ScopeKey): string | undefined }} input.registry - scope bindings.
+ * @param {{ sessionIdOf(scope?: ScopeKey): string | undefined, agentTypeOf(scope?: ScopeKey): string | undefined, sessionLineageOf(sessionId?: string): string[] }} input.registry - scope bindings and session lineage.
  * @param {(scope: ScopeKey) => ScopeKey[]} input.chainOf - `scopeChainOf` from the host.
  * @param {ScopeKey} [input.scope] - the assembly scope.
  * @param {string} input.fallback - the configured default level.
@@ -35,15 +35,22 @@ export function resolveMode({ store, registry, chainOf, scope, fallback, matcher
   if (scope === undefined || scope === null) return store.modeFor(null, fallback)
 
   const chain = chainOf(scope)
-  const isSubagent = chain.length > 1
+  const isSubagent = chain.length > 1 || registry.sessionLineageOf(registry.sessionIdOf(scope)).length > 1
 
   if (isSubagent && matcherPattern !== undefined && matcherPattern !== '') {
     if (!subagentMatches(matcherPattern, registry.agentTypeOf(scope))) return 'off'
   }
 
+  // Scope ancestry first (a host that links child scopes), then the session lineage
+  // (`header.parentSession`). The second walk is what this host needs: a delegated
+  // child's scope chain is length 1, so only its session records the delegation.
   for (const key of chain) {
     const sessionId = registry.sessionIdOf(key)
     if (sessionId === undefined) continue
+    const override = store.peek(sessionId)
+    if (override !== undefined) return override
+  }
+  for (const sessionId of registry.sessionLineageOf(registry.sessionIdOf(scope))) {
     const override = store.peek(sessionId)
     if (override !== undefined) return override
   }

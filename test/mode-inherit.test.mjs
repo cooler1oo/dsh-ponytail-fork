@@ -34,6 +34,7 @@ function chainFactory() {
     types: new Map([[mid, 'subagent'], [leaf, 'explore']]),
     sessionIdOf: scope => registry.ids.get(scope),
     agentTypeOf: scope => registry.types.get(scope),
+    sessionLineageOf: sessionId => (sessionId === undefined ? [] : [sessionId]),
   }
   return { root, mid, leaf, chainOf, registry }
 }
@@ -83,4 +84,54 @@ test('a pathological matcher fails open instead of hanging', () => {
   const mode = resolveMode({ store, registry, chainOf, scope: leaf, fallback: 'full', matcherPattern: '(a+)+$' })
   assert.equal(mode, 'full')
   assert.ok(Date.now() - started < 100, 'matcher must not block the event loop')
+})
+
+/**
+ * This host links no scope parent for a delegated child (measured `scopeChainOf`
+ * length 1), so inheritance must come from the session lineage in `header.parentSession`.
+ */
+test('an unlinked child scope still inherits its parent level through the session lineage', () => {
+  const scope = {}
+  const parents = new Map([['s-child', 's-parent']])
+  const registry = {
+    sessionIdOf: key => (key === scope ? 's-child' : undefined),
+    agentTypeOf: () => 'subagent',
+    sessionLineageOf: sessionId => {
+      const lineage = []
+      for (let cursor = sessionId; cursor !== undefined; cursor = parents.get(cursor)) lineage.push(cursor)
+      return lineage
+    },
+  }
+  const store = fakeStore({ 's-parent': 'off' })
+  assert.equal(resolveMode({ store, registry, chainOf: () => [scope], scope, fallback: 'full' }), 'off')
+})
+
+test('the child’s own override beats the inherited one in the session lineage', () => {
+  const scope = {}
+  const parents = new Map([['s-child', 's-parent'], ['s-parent', 's-root']])
+  const registry = {
+    sessionIdOf: key => (key === scope ? 's-child' : undefined),
+    agentTypeOf: () => 'subagent',
+    sessionLineageOf: sessionId => {
+      const lineage = []
+      for (let cursor = sessionId; cursor !== undefined; cursor = parents.get(cursor)) lineage.push(cursor)
+      return lineage
+    },
+  }
+  const store = fakeStore({ 's-root': 'ultra', 's-child': 'lite' })
+  assert.equal(resolveMode({ store, registry, chainOf: () => [scope], scope, fallback: 'full' }), 'lite')
+})
+
+test('the matcher still gates an unlinked child, and applies to a lineage child', () => {
+  const scope = {}
+  const registry = {
+    sessionIdOf: key => (key === scope ? 's-child' : undefined),
+    agentTypeOf: () => 'explore',
+    sessionLineageOf: sessionId => (sessionId === 's-child' ? ['s-child', 's-parent'] : []),
+  }
+  const store = fakeStore({ 's-parent': 'full' })
+  assert.equal(
+    resolveMode({ store, registry, chainOf: () => [scope], scope, fallback: 'full', matcherPattern: '^general$' }),
+    'off',
+  )
 })

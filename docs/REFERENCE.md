@@ -305,10 +305,15 @@ upstream's and does persist.
 - Session levels **are durable**: each switch is written to
   `$DSH_HOME/ponytail/session-modes.json` (atomic replace) and replayed when the same
   session id is reattached. `/ponytail reset` deletes that session's entry.
-- Subagents inherit the level of the session that spawned them (`scopeChainOf` walk:
-  nearest override wins), and `PONYTAIL_SUBAGENT_MATCHER` reproduces upstream's
-  agent-type filter — a non-matching subagent gets no ruleset rather than the default.
-- Verified on **Windows with DSH 0.2.2-rc.5** (unit suite + headless mount smoke);
+- Subagents inherit the level of the session that spawned them (nearest override on
+  the scope chain, then on the `header.parentSession` lineage — rc.5 links no scope
+  parent for a delegated child, so the lineage is what resolves), and
+  `PONYTAIL_SUBAGENT_MATCHER` reproduces upstream's agent-type filter — a non-matching
+  subagent gets no ruleset rather than the default.
+- Verified on **Windows with DSH 0.2.2-rc.5** (36 unit assertions + rc.5 mount smoke +
+  a real-host simulation: agent → `subagent` tool → delegated child → follow-up, with
+  the provider replaced by a local Anthropic-compatible mock and assertions made on the
+  recorded request bodies — 13/13);
   desktop-client surfaces (settings card, status band, dashboard) were exercised
   manually on the same build. Other platforms and hosts remain untested.
 
