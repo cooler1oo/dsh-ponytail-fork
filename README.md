@@ -100,10 +100,28 @@ There are also one-shot commands: `/ponytail-review`, `/ponytail-audit`,
 skill commands start model work. Mode and subcommands like `status` or `help` do
 not.
 
-Profile settings survive a restart. Session overrides set with `/ponytail <mode>` reset
-when the process restarts. See the [default precedence
+Profile settings survive a restart. Session levels also survive a restart now: every
+`/ponytail <mode>` switch, a spoken `stop ponytail` / `normal mode`, and `/ponytail
+reset` are written to `$DSH_HOME/ponytail/session-modes.json` and replayed when the
+same session is reopened. See the [default precedence
 reference](docs/REFERENCE.md#config--default-precedence) for environment and global
 defaults.
+
+### Subagents and the level they inherit
+
+A delegated subagent renders the same ruleset at **the level its parent session
+holds** — including `off`. Resolution walks the host's scope chain, so the nearest
+session override wins; a child never silently falls back to the profile default.
+
+Upstream's agent-type filter is reproduced verbatim as an environment variable:
+
+```bash
+# Only subagents whose agent type matches (unanchored, case-insensitive) get the ruleset.
+PONYTAIL_SUBAGENT_MATCHER="explore|general"
+```
+
+Unset (the default) injects into every subagent. An unparseable or pathological
+pattern fails open, exactly like upstream: the ruleset is injected rather than dropped.
 
 ## Screenshots
 

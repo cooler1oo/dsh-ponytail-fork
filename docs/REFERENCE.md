@@ -302,10 +302,15 @@ upstream's and does persist.
 - Test status: the band shows only the **current process's** last recorded simple
   foreground test command — it is not proof about a whole suite and there is no test
   history.
-- Session mode overrides are **not durable** across process restarts; the profile
-  `defaultMode` **is** durable.
-- Only **Windows with DSH 0.2.1-rc.3** has been verified; other platforms and hosts are
-  untested.
+- Session levels **are durable**: each switch is written to
+  `$DSH_HOME/ponytail/session-modes.json` (atomic replace) and replayed when the same
+  session id is reattached. `/ponytail reset` deletes that session's entry.
+- Subagents inherit the level of the session that spawned them (`scopeChainOf` walk:
+  nearest override wins), and `PONYTAIL_SUBAGENT_MATCHER` reproduces upstream's
+  agent-type filter — a non-matching subagent gets no ruleset rather than the default.
+- Verified on **Windows with DSH 0.2.2-rc.5** (unit suite + headless mount smoke);
+  desktop-client surfaces (settings card, status band, dashboard) were exercised
+  manually on the same build. Other platforms and hosts remain untested.
 
 ## Limitations
 
