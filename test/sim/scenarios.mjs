@@ -24,6 +24,12 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.resolve(here, '..', '..')
+/**
+ * What to install into the disposable profile. Defaults to the working tree so the
+ * suite can run mid-edit; set `SIM_PACKAGE` to a `.tgz` to validate the artifact
+ * users actually receive (the pack `files` whitelist is the usual culprit there).
+ */
+const installSource = path.resolve(process.env.SIM_PACKAGE ?? packageRoot)
 const dshBin = process.env.DSH_BIN ?? 'dsh'
 const dshHome = process.env.DSH_HOME ?? path.join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh')
 const PORT = Number(process.env.SIM_PORT ?? 18923)
@@ -55,10 +61,21 @@ function check(scenario, name, ok, detail = '') {
  * @param {string} scriptFile - reply script.
  * @returns {import('node:child_process').ChildProcess} the server.
  */
-function startMock(logFile, scriptFile) {
-  return spawn(process.execPath, [path.join(here, 'mock-llm.mjs'), String(PORT), logFile, scriptFile], {
+function startMock(port, logFile, scriptFile) {
+  return spawn(process.execPath, [path.join(here, 'mock-llm.mjs'), String(port), logFile, scriptFile], {
     stdio: 'ignore',
   })
+}
+
+/** Wait until the mock provider reported listening (its readiness file exists). */
+async function waitForMock(logFile, timeoutMs = 5000) {
+  const ready = `${logFile}.ready`
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (existsSync(ready)) return true
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return false
 }
 
 /**
@@ -72,10 +89,10 @@ function createProfile(profileName) {
   cpSync(path.join(dshHome, 'profiles', 'headless'), dir, { recursive: true })
   const manifestPath = path.join(dir, 'package.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.dependencies = { ...(manifest.dependencies ?? {}), '@kb1slnlabs/dsh-ponytail': `file:${packageRoot}` }
+  manifest.dependencies = { ...(manifest.dependencies ?? {}), '@kb1slnlabs/dsh-ponytail': `file:${installSource}` }
   manifest.dsh.profile.bundles = [...new Set([...(manifest.dsh.profile.bundles ?? []), '@kb1slnlabs/dsh-ponytail'])]
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-  spawnSync(dshBin, ['plugin', '--profile', profileName, 'add', `file:${packageRoot}`], {
+  spawnSync(dshBin, ['plugin', '--profile', profileName, 'add', `file:${installSource}`], {
     cwd: packageRoot, encoding: 'utf8', shell: process.platform === 'win32',
   })
   return dir
@@ -88,14 +105,14 @@ function createProfile(profileName) {
  * @param {string} prompt - the task text.
  * @param {Record<string, string>} env - extra environment.
  */
-function runTask(profileName, prompt, env) {
+function runTask(port, profileName, prompt, env) {
   spawnSync(dshBin, ['--profile', profileName, prompt], {
     cwd: packageRoot,
     encoding: 'utf8',
     shell: process.platform === 'win32',
     env: {
       ...process.env,
-      DEEPSEEK_BASE_URL: `http://127.0.0.1:${PORT}/anthropic`,
+      DEEPSEEK_BASE_URL: `http://127.0.0.1:${port}/anthropic`,
       DEEPSEEK_API_KEY: 'mock-key',
       ...env,
     },
@@ -157,7 +174,8 @@ function findParent(requests) {
  * @param {Record<string, string>} [spec.env] - extra environment.
  * @param {(requests: Array<Record<string, any>>) => void} spec.assert - assertions.
  */
-function scenario(spec) {
+async function scenario(spec, slot) {
+  const port = PORT + slot
   const profileName = `probe-sim-${spec.id}-${process.pid}`
   const workDir = path.join(tmpdir(), `dsh-sim-${spec.id}-${process.pid}`)
   cpSync(here, workDir, { recursive: true })
@@ -167,23 +185,30 @@ function scenario(spec) {
     ? { toolUse: { name: 'subagent', input: { description: 'delegated probe', prompt: CHILD_PROMPT } } }
     : { text: 'MOCK acknowledgement' }))), 'utf8')
 
-  const server = startMock(logFile, scriptFile)
+  const server = startMock(port, logFile, scriptFile)
   let profileDir = ''
   try {
+    if (!await waitForMock(logFile)) throw new Error(`mock provider did not start on port ${port}`)
     profileDir = createProfile(profileName)
-    runTask(profileName, spec.prompt, spec.env ?? {})
+    runTask(port, profileName, spec.prompt, spec.env ?? {})
     spec.assert(readRequests(logFile), profileDir)
   } catch (error) {
     check(spec.id, 'scenario completes without throwing', false, String(error))
   } finally {
-    server.kill()
+    server.kill('SIGKILL')
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 1000)
+      server.once('exit', () => { clearTimeout(timer); resolve() })
+    })
     rmSync(profileDir, { recursive: true, force: true })
     rmSync(workDir, { recursive: true, force: true })
     check(spec.id, 'disposable profile removed', profileDir === '' || !existsSync(profileDir), profileDir)
   }
 }
 
-scenario({
+const specs = []
+
+specs.push({
   id: 'S1',
   prompt: 'delegate this to a subagent',
   replies: ['subagent', 'text', 'text'],
@@ -197,7 +222,7 @@ scenario({
   },
 })
 
-scenario({
+specs.push({
   id: 'S2',
   prompt: 'delegate this to a subagent',
   replies: ['subagent', 'text', 'text'],
@@ -211,7 +236,7 @@ scenario({
   },
 })
 
-scenario({
+specs.push({
   id: 'S3',
   prompt: 'stop ponytail',
   replies: ['subagent', 'text', 'text'],
@@ -228,6 +253,10 @@ scenario({
     check('S3', 'the trigger turn itself still carries rules (assembly precedes pre-step)', RULES_MARKER.test(systemText(parent)), `${systemText(parent).length} chars`)
   },
 })
+
+// Sequential on purpose: one host process at a time keeps the run reproducible and
+// each scenario gets its own provider port, so a lingering socket cannot cross-talk.
+for (const [slot, spec] of specs.entries()) await scenario(spec, slot)
 
 for (const result of results) {
   console.log(`${result.ok ? 'PASS' : 'FAIL'} ${result.scenario} ${result.name}${result.detail ? ` — ${result.detail}` : ''}`)

@@ -11,7 +11,7 @@
  * @module test/sim/mock-llm
  */
 
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
 
@@ -94,5 +94,7 @@ const server = http.createServer((request, response) => {
 })
 
 server.listen(Number(port), '127.0.0.1', () => {
+  // Readiness handshake: the harness waits for this file instead of sleeping.
+  try { writeFileSync(`${logFile}.ready`, String(process.pid)) } catch {}
   console.log(`mock provider listening on ${port}`)
 })
