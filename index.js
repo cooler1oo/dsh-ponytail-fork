@@ -32,6 +32,7 @@ import { renderSkillContent } from '@deepseek-ai/dsh-skill'
 // projection unit and the read-only effective-state route helpers. zod is a
 // host-declared OPTIONAL peer (the host's own stats/projection packages depend
 // on it), declared in package.json peerDependencies + peerDependenciesMeta.
+import { projectionTitleOf } from './session-title-cache.js'
 import { ponytailStatsProjectionDefinition, parsePonytailStateRequest, PONYTAIL_STATE_PATH, recordedTestResult } from './metrics.js'
 // Host-contract adapters (this package, no new peers): scope→session binding and
 // the per-assembly level resolution that lets a subagent inherit its parent's
@@ -595,17 +596,31 @@ export function apply(ctx, config = {}) {
         ) {
           return Response.json({ error: 'invalid titles request' }, { status: 400, headers: { 'cache-control': 'no-store' } })
         }
+        const payload = body.payload && typeof body.payload === 'object' ? body.payload : {}
+        const requested = Array.isArray(payload.sessionIds) ? payload.sessionIds : []
         let titles = {}
+        // 首选持久 projection 缓存：title 投影存在 <DSH_HOME>/storages/session_projcache/sessions/<id>.json
+        // 里，冷会话（内存里没加载过）也能读到名字。
+        const cacheDir = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'storages', 'session_projcache', 'sessions')
+        for (const id of requested.slice(0, 500)) {
+          if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) continue
+          try {
+            const record = JSON.parse(fs.readFileSync(path.join(cacheDir, `${id}.json`), 'utf8'))
+            const value = projectionTitleOf(record)
+            if (value) titles[id] = value
+          } catch {
+            // 没有缓存行就交给下面的内存快照兜底。
+          }
+        }
         try {
           const snapshot = titlesCtx.sessions.list.getSnapshot()
           const byId = snapshot && snapshot.byId ? snapshot.byId : {}
           for (const key of Object.keys(byId)) {
             const summary = byId[key]
-            if (summary && typeof summary.title === 'string' && summary.title.trim()) titles[key] = summary.title.trim()
+            if (!titles[key] && summary && typeof summary.title === 'string' && summary.title.trim()) titles[key] = summary.title.trim()
           }
         } catch {
-          // 标题只是显示增强：宿主快照不可读时回落到元数据标题，不影响用量读取。
-          titles = {}
+          // 标题只是显示增强：宿主快照不可读时保留缓存结果，不影响用量读取。
         }
         return Response.json({
           type: 'server-response',
@@ -703,6 +718,8 @@ function humanUserText(message) {
   if (message?.role !== 'user' || message?.source?.kind !== 'user') return ''
   return messageText(message)
 }
+
+
 
 
 

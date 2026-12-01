@@ -124,8 +124,10 @@ function parseProjectionResponse(result) {
   if (typeof value.kind === 'string' && value.kind.indexOf('migration') >= 0) return { status: 'migration-required' };
   if (value.kind !== 'sequenced') return { status: 'unknown-kind', message: `未识别的 projection 类型：${String(value.kind)}` };
   const stats = value.values && value.values.ponytailStats;
-  if (!stats || typeof stats !== 'object') return { status: 'no-stats' };
-  return { status: 'ok', stats };
+  // 宿主的 title projection 与 stats 在同一个 values 包里返回；它是会话显示名
+  // 的唯一可靠来源（session.list 的元数据里没有 title）。
+  const title = value.values && typeof value.values.title === 'string' ? value.values.title.trim() : '';
+  return { status: 'ok', stats, title };
 }
 
 function resultError(result) {
@@ -745,14 +747,18 @@ async function loadHistory(remote, signal, options) {
   // mapping start — it becomes an no-session-id row below, never a property read crash.
   const allRows = items.map((raw) => {
     const item = raw && typeof raw === 'object' ? raw : {};
+    const cachedProjections = projectionValuesOf(item);
+    // 已缓存的 title projection 优先；没有才是元数据里的占位名。
+    const cachedTitle = cachedProjections && typeof cachedProjections.title === 'string' ? cachedProjections.title.trim() : '';
     return {
     sessionId: sessionIdOf(item),
-    title: sessionTitle(item),
+    title: cachedTitle || sessionTitle(item),
+    projectionTitle: cachedTitle,
     cwd: typeof item.cwd === 'string' ? item.cwd : '',
     project: typeof item.project === 'string' ? item.project : '',
     updatedAtMs: normalizeTimestamp(item.updatedAt !== undefined ? item.updatedAt : item.updated_at),
     dateKey: normalizeDateKey(item.updatedAt !== undefined ? item.updatedAt : item.updated_at),
-    projections: projectionValuesOf(item),
+    projections: cachedProjections,
     stats: null,
     status: 'pending',
     statusMessage: '',
@@ -798,15 +804,17 @@ async function loadHistory(remote, signal, options) {
       continue;
     }
     const cached = row.projections;
-    if (cached && isValidStats(cached.ponytailStats)) {
+    // 标题和用量来自同一份 projection；缓存里缺标题时即便用量可用也要冷读一次，
+    // 否则列表会一直显示占位名。
+    if (cached && isValidStats(cached.ponytailStats) && row.projectionTitle) {
       if (cached.ponytailStats.usageReports > 0) {
         // A valid cached report with at least one usage record needs no cold read.
         row.stats = cached.ponytailStats;
         row.status = 'available';
-      } else {
-        row.status = 'no-usage';
-        failed += 1;
+        continue;
       }
+      row.status = 'no-usage';
+      failed += 1;
       continue;
     }
     pending.push(row);
@@ -829,6 +837,7 @@ async function loadHistory(remote, signal, options) {
         cursor += 1;
         try {
           const parsed = parseProjectionResponse(await remote.session.projections({ sessionId: row.sessionId }, signal));
+          if (parsed.title) row.title = parsed.title;
           if (parsed.status === 'ok' && isValidStats(parsed.stats)) {
             if (parsed.stats.usageReports > 0) {
               // Usage the provider actually reported — including a genuine zero-token
@@ -975,7 +984,9 @@ function Dashboard({ remote, connection, openSession }) {
       // 标题读取失败不影响用量读取，只是回落到元数据里的标题/占位。
       if (connection && connection.rpc && typeof connection.rpc.call === 'function') {
         try {
-          const titles = await connection.rpc.call('/api', 'ponytail/titles', {}, controller.signal);
+          const titles = await connection.rpc.call('/api', 'ponytail/titles', {
+            sessionIds: result.rows.map((row) => row.sessionId).filter((id) => typeof id === 'string' && id),
+          }, controller.signal);
           if (titles && titles.ok === true && titles.value && typeof titles.value.titles === 'object') {
             applyTitles(result.rows, titles.value.titles);
           }
