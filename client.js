@@ -10,25 +10,28 @@ const h = React.createElement;
 const MODES = ['lite', 'full', 'ultra', 'off'];
 const PICKER_IDS = MODES.concat(['status', 'reset', 'help']);
 const SKILLS = [
-  { name: 'ponytail-review', label: 'ponytail-review', detail: 'Code review through the minimal-code lens.' },
-  { name: 'ponytail-audit', label: 'ponytail-audit', detail: 'Ranked quality audit of the whole repo.' },
-  { name: 'ponytail-debt', label: 'ponytail-debt', detail: 'List shortcut comments as a debt ledger.' },
-  { name: 'ponytail-gain', label: 'ponytail-gain', detail: 'Upstream benchmark reference (not this session).' },
-  { name: 'ponytail-help', label: 'ponytail-help', detail: 'Explain the modes and how to switch them.' },
+  { name: 'ponytail-review', label: 'ponytail-review', detail: '按最小代码原则做代码审查。' },
+  { name: 'ponytail-audit', label: 'ponytail-audit', detail: '对全仓做分级质量审计。' },
+  { name: 'ponytail-debt', label: 'ponytail-debt', detail: '把走捷径的注释整理成债务清单。' },
+  { name: 'ponytail-gain', label: 'ponytail-gain', detail: '上游基准数据参考（与本会话无关）。' },
+  { name: 'ponytail-help', label: 'ponytail-help', detail: '解释各档位含义与切换方式。' },
 ];
+// `showBand` / `expandedBand` stay in the profile schema (older profiles may carry
+// them), but this fork no longer renders a band, so the panel neither shows nor
+// writes them. Reset still clears all four so no stale value lingers.
 const OWNED_FIELDS = ['defaultMode', 'disabledSkills', 'showBand', 'expandedBand'];
 const SETTINGS_ORDER = 30;
-const BAND_ORDER = 40;
 const DASHBOARD_ID = 'ponytail-dashboard';
+const BAND_ORDER = 40;
 const HISTORY_CONCURRENCY = 4;
 const STATE_POLL_MS = 5000;
 
 const MODE_COPY = {
-  inherit: 'Inherit — follow the profile default (upstream PONYTAIL_DEFAULT_MODE when no profile value is set).',
-  lite: 'Lite — complete the explicit ask, and name the simpler alternative in one line.',
-  full: 'Full — reuse what already exists; the minimal implementation that fully works.',
-  ultra: 'Ultra — as Full, plus stricter justification for anything added.',
-  off: 'Off — Ponytail instructions are not injected for this scope.',
+  inherit: '继承——跟随 profile 默认值（未设置时使用上游 PONYTAIL_DEFAULT_MODE）。',
+  lite: '轻量——只完成明确的请求，并用一行点出更简单的替代方案。',
+  full: '标准——优先复用已有实现，用最小改动做到完整可用。',
+  ultra: '激进——在标准档之上，对任何新增内容追加更严格的必要性论证。',
+  off: '关闭——本会话不注入 Ponytail 指令。',
 };
 
 /* ---------- small shared helpers ---------- */
@@ -42,42 +45,6 @@ function classNames() {
   return out.join(' ');
 }
 
-function isValidState(value) {
-  if (!value || typeof value !== 'object') return false;
-  if (!MODES.includes(value.mode)) return false;
-  if (value.defaultMode !== undefined && !MODES.concat(['inherit']).includes(value.defaultMode)) return false;
-  if (value.source !== undefined && typeof value.source !== 'string') return false;
-  if (value.showBand !== undefined && typeof value.showBand !== 'boolean') return false;
-  if (value.expandedBand !== undefined && typeof value.expandedBand !== 'boolean') return false;
-  if (value.disabledSkills !== undefined && !Array.isArray(value.disabledSkills)) return false;
-  // Optional in older response versions, but our route always sends the field.
-  if (value.lastTest !== undefined && value.lastTest !== null && !isValidLastTest(value.lastTest)) return false;
-  return true;
-}
-
-// A last-test record is only trusted when it is exactly one of the two shapes the
-// backend helper emits. No coercion, no parsing of anything else.
-function isValidLastTest(value) {
-  if (!value || typeof value !== 'object') return false;
-  if (typeof value.runner !== 'string' || !value.runner) return false;
-  if (value.status === 'interrupted') return value.exitCode === null;
-  if (value.status === 'exit') {
-    return typeof value.exitCode === 'number' && Number.isSafeInteger(value.exitCode) && value.exitCode >= 0;
-  }
-  return false;
-}
-
-// The band renders the record strictly from the typed state — never a claim that
-// tests passed, and stdout is never scanned. An exit code is evidence for that one
-// recorded command only.
-function lastTestText(lastTest) {
-  if (!isValidLastTest(lastTest)) return 'Not recorded this process';
-  if (lastTest.status === 'exit') return `${lastTest.runner}: exit ${lastTest.exitCode}`;
-  return `${lastTest.runner}: interrupted`;
-}
-
-// A stats object is usable only if every field is already a safe number. No
-// coercion: a malformed value must render Unavailable, never a fabricated zero.
 function isValidStats(value) {
   if (!value || typeof value !== 'object') return false;
   for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'usageReports', 'turns']) {
@@ -91,21 +58,21 @@ function isValidStats(value) {
 }
 
 function formatCount(value) {
-  // Host figures are numbers; a non-number is not measured, so it stays Unavailable.
-  return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US') : 'Unavailable';
+  // Host figures are numbers; a non-number is not measured, so it stays 不可用.
+  return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('zh-CN') : '不可用';
 }
 
 function formatDuration(ms) {
-  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return 'Unavailable';
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '不可用';
   const n = Math.round(ms);
-  if (n < 1000) return `${n} ms`;
+  if (n < 1000) return `${n} 毫秒`;
   const totalSeconds = Math.round(n / 1000);
-  if (totalSeconds < 60) return `${totalSeconds} s`;
+  if (totalSeconds < 60) return `${totalSeconds} 秒`;
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  if (minutes < 60) return `${minutes}m ${seconds}s`;
+  if (minutes < 60) return `${minutes} 分 ${seconds} 秒`;
   const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+  return `${hours} 小时 ${minutes % 60} 分`;
 }
 
 function normalizeTimestamp(value) {
@@ -127,16 +94,16 @@ function normalizeDateKey(value) {
 }
 
 function formatDayLabel(dateKey) {
-  if (!dateKey) return 'No update date';
+  if (!dateKey) return '无更新日期';
   const parsed = Date.parse(`${dateKey}T00:00:00`);
   if (Number.isNaN(parsed)) return dateKey;
-  return new Date(parsed).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  return new Date(parsed).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
 function sessionTitle(row) {
   const value = row && (row.title || row.name || row.label);
   if (typeof value === 'string' && value.trim()) return value.trim();
-  return '(untitled session)';
+  return '（未命名会话）';
 }
 
 function sessionIdOf(row) {
@@ -155,7 +122,7 @@ function parseProjectionResponse(result) {
   const value = result.value;
   if (value === null || value === undefined) return { status: 'no-projection' };
   if (typeof value.kind === 'string' && value.kind.indexOf('migration') >= 0) return { status: 'migration-required' };
-  if (value.kind !== 'sequenced') return { status: 'unknown-kind', message: `Unexpected projection kind: ${String(value.kind)}` };
+  if (value.kind !== 'sequenced') return { status: 'unknown-kind', message: `未识别的 projection 类型：${String(value.kind)}` };
   const stats = value.values && value.values.ponytailStats;
   if (!stats || typeof stats !== 'object') return { status: 'no-stats' };
   return { status: 'ok', stats };
@@ -166,7 +133,7 @@ function resultError(result) {
     if (typeof result.error.message === 'string' && result.error.message) return result.error.message;
     if (typeof result.error === 'string') return result.error;
   }
-  return 'The request failed.';
+  return '请求失败。';
 }
 
 function abortError() {
@@ -218,6 +185,14 @@ const STYLE = [
   '.ponytail-band-details .ponytail-actions,.ponytail-band-details .ponytail-hint{margin-top:0}',
   '.ponytail-band-metrics{display:flex;flex-wrap:wrap;gap:8px 18px}',
   '.ponytail-band-error{margin:8px 0 0;font-size:13px;color:inherit;font-weight:500}',
+  /* 紧凑状态条：单行、更小的字号与内边距，只保留档位、Token、活跃时长与两个按钮 */
+  '.ponytail-band-compact .ponytail-band{padding:4px 8px;gap:8px;font-size:12px;border-radius:8px;line-height:1.3}',
+  '.ponytail-band-compact .ponytail-band-label{font-size:12px}',
+  '.ponytail-band-compact .ponytail-band-item{gap:4px}',
+  '.ponytail-band-compact .ponytail-band-details{gap:8px;margin-top:8px;padding-top:8px;font-size:12px}',
+  '.ponytail-band-compact .ponytail-band-error{margin:6px 0 0;font-size:12px}',
+  '.ponytail-select-sm{min-width:84px;padding:2px 6px;font-size:12px;border-radius:6px}',
+  '.ponytail-button-sm{padding:2px 8px;font-size:12px;border-radius:6px}',
   /* dashboard */
   '.ponytail-filtergrid{display:flex;flex-wrap:wrap;gap:14px;margin-top:20px}',
   '.ponytail-filter{display:flex;flex-direction:column;gap:6px;min-width:200px;max-width:100%}',
@@ -230,40 +205,38 @@ const STYLE = [
   '.ponytail-muted{color:var(--dsw-alias-label-secondary,#a5a5ad)}',
 ].join('');
 
-/* ---------- locale (English copy only) ---------- */
+/* ---------- 界面文案（中文，随宿主 locale 注册） ---------- */
 
-const EN = {
+const COPY = {
   title: 'Ponytail',
-  settingsIntro: 'Profile defaults for Ponytail, the minimal-code ruleset and its review skills.',
-  boundary: 'These are profile defaults. A per-session override set with /ponytail lite|full|ultra|off wins for that session until it is reset or the process restarts. When no profile value is set, the upstream PONYTAIL_DEFAULT_MODE environment variable applies.',
-  defaultMode: 'Default mode',
-  skillsTitle: 'Optional skills',
-  skillsHint: 'Checking a box here only controls whether that skill and its one-shot command are registered. It does not run the skill.',
-  showBand: 'Show the status band in the conversation composer',
-  expandedBand: 'Start the status band expanded',
-  save: 'Save profile defaults',
-  saving: 'Saving…',
-  reset: 'Reset panel defaults',
-  discard: 'Discard edits',
-  discardHint: 'Reloads current profile values without saving.',
-  resetHint: 'Reset clears only Ponytail’s four own profile fields (default mode, disabled skills, band visibility and expansion). Session overrides are untouched.',
-  help: 'How these settings interact',
-  helpBody: 'A per-session override from /ponytail outranks everything below. Next, the profile default you set here applies. If no profile value is set, the upstream PONYTAIL_DEFAULT_MODE environment variable is used. Resetting here clears the profile values so that chain applies again.',
-  refused: 'The host refused this write (it may be read-only elsewhere).',
-  saved: 'Profile defaults saved.',
-  resetDone: 'Profile defaults reset.',
-  readOnly: 'This profile is read-only, so settings cannot be saved here.',
-  notReady: 'Settings are not available yet.',
-  skillsEnabled: 'Enabled',
-  skillsDisabled: 'Disabled in profile',
+  settingsIntro: 'Ponytail 的 profile 默认值：最小代码规则集与它的审查类技能。',
+  boundary: '这里是 profile 默认值。用 /ponytail lite|full|ultra|off 设置的会话级覆盖，会在该会话内一直优先，直到被重置或进程重启。profile 未设置任何值时，改用上游的 PONYTAIL_DEFAULT_MODE 环境变量。',
+  defaultMode: '默认档位',
+  skillsTitle: '可选技能',
+  skillsHint: '勾选只决定该技能及其一次性命令是否注册，不会真的运行技能。',
+  save: '保存 profile 默认值',
+  saving: '保存中…',
+  reset: '重置本面板默认值',
+  discard: '放弃改动',
+  discardHint: '重新载入当前 profile 值，不保存。',
+  resetHint: '重置只清空 Ponytail 自己的四个 profile 字段（默认档位、禁用技能、状态条显示与展开）。会话级覆盖不受影响。',
+  help: '这些设置之间如何生效',
+  helpBody: '会话级覆盖（/ponytail）优先于下面所有层级；其次是这里设置的 profile 默认值；profile 为空时，使用上游 PONYTAIL_DEFAULT_MODE 环境变量。在这里重置会清空 profile 值，让这条链条重新生效。',
+  refused: '宿主拒绝了这次写入（该 profile 可能处于只读状态）。',
+  saved: 'profile 默认值已保存。',
+  resetDone: 'profile 默认值已重置。',
+  readOnly: '该 profile 为只读，无法在此保存设置。',
+  notReady: '设置暂时不可用。',
+  skillsEnabled: '已启用',
+  skillsDisabled: '已在 profile 中禁用',
 };
 
 function makeT(locale) {
   if (locale && typeof locale.bind === 'function') {
     const bound = locale.bind('ponytail');
-    if (typeof bound === 'function') return (key) => bound(key) || EN[key] || key;
+    if (typeof bound === 'function') return (key) => bound(key) || COPY[key] || key;
   }
-  return (key) => EN[key] || key;
+  return (key) => COPY[key] || key;
 }
 
 /* ---------- SettingsCard ---------- */
@@ -347,11 +320,11 @@ function SettingsCard({ scope }) {
       const result = await scope.mutate(ops, isReset ? snapshot.revision : form._revision);
       if (result === false) throw new Error('refused');
       setDraft(null);
-      setMessage(isReset ? EN.resetDone : EN.saved);
+      setMessage(isReset ? COPY.resetDone : COPY.saved);
     } catch (error) {
       // Draft preserved exactly as typed so nothing the operator entered is lost.
       setFailed(true);
-      setMessage(error && error.message === 'refused' ? EN.refused : `${EN.refused} ${error && error.message ? error.message : ''}`.trim());
+      setMessage(error && error.message === 'refused' ? COPY.refused : `${COPY.refused} ${error && error.message ? error.message : ''}`.trim());
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -359,14 +332,14 @@ function SettingsCard({ scope }) {
   }
 
   return h('section', { className: 'ponytail-panel ponytail-settings' },
-    h('h2', { className: 'ponytail-h' }, EN.title),
-    h('p', { className: 'ponytail-sub' }, EN.settingsIntro),
-    h('p', { className: 'ponytail-note' }, EN.boundary),
-    !ready ? h('p', { className: 'ponytail-status', role: 'status' }, EN.notReady) : null,
-    ready && !writable ? h('p', { className: 'ponytail-status', role: 'status' }, EN.readOnly) : null,
+    h('h2', { className: 'ponytail-h' }, COPY.title),
+    h('p', { className: 'ponytail-sub' }, COPY.settingsIntro),
+    h('p', { className: 'ponytail-note' }, COPY.boundary),
+    !ready ? h('p', { className: 'ponytail-status', role: 'status' }, COPY.notReady) : null,
+    ready && !writable ? h('p', { className: 'ponytail-status', role: 'status' }, COPY.readOnly) : null,
 
     h('div', { className: 'ponytail-row' },
-      h('label', { className: 'ponytail-label', htmlFor: 'ponytail-default-mode' }, EN.defaultMode),
+      h('label', { className: 'ponytail-label', htmlFor: 'ponytail-default-mode' }, COPY.defaultMode),
       h('select', {
         id: 'ponytail-default-mode',
         className: 'ponytail-select',
@@ -379,7 +352,7 @@ function SettingsCard({ scope }) {
     h('p', { className: 'ponytail-hint', id: 'ponytail-default-mode-help' }, MODE_COPY[form.defaultMode]),
 
     h('fieldset', { className: 'ponytail-fieldset' },
-      h('legend', { className: 'ponytail-legend' }, EN.skillsTitle),
+      h('legend', { className: 'ponytail-legend' }, COPY.skillsTitle),
       SKILLS.map((skill) => {
         const checked = form.enabledSkills.includes(skill.name);
         return h('label', { key: skill.name, className: 'ponytail-check' },
@@ -399,39 +372,67 @@ function SettingsCard({ scope }) {
           ),
         );
       }),
-      h('p', { className: 'ponytail-hint' }, EN.skillsHint),
+      h('p', { className: 'ponytail-hint' }, COPY.skillsHint),
     ),
 
     h('fieldset', { className: 'ponytail-fieldset' },
-      h('legend', { className: 'ponytail-legend' }, 'Status band'),
+      h('legend', { className: 'ponytail-legend' }, '会话状态条（输入框上方）'),
       h('label', { className: 'ponytail-check' },
         h('input', { type: 'checkbox', checked: form.showBand, disabled, onChange: () => patch({ showBand: !form.showBand }) }),
-        h('span', null, EN.showBand),
+        h('span', null, '显示状态条'),
       ),
       h('label', { className: 'ponytail-check' },
         h('input', { type: 'checkbox', checked: form.expandedBand, disabled, onChange: () => patch({ expandedBand: !form.expandedBand }) }),
-        h('span', null, EN.expandedBand),
+        h('span', null, '默认展开详情'),
       ),
     ),
 
     h('div', { className: 'ponytail-actions' },
-      h('button', { type: 'button', className: 'ponytail-button', disabled: disabled || !dirty, onClick: () => void commit(false) }, busy ? EN.saving : EN.save),
-      h('button', { type: 'button', className: 'ponytail-button', disabled, 'aria-describedby': 'ponytail-reset-hint', onClick: () => void commit(true) }, EN.reset),
-      h('button', { type: 'button', className: 'ponytail-button', disabled: !draft || busy, 'aria-describedby': 'ponytail-discard-hint', onClick: discardDraft }, EN.discard),
+      h('button', { type: 'button', className: 'ponytail-button', disabled: disabled || !dirty, onClick: () => void commit(false) }, busy ? COPY.saving : COPY.save),
+      h('button', { type: 'button', className: 'ponytail-button', disabled, 'aria-describedby': 'ponytail-reset-hint', onClick: () => void commit(true) }, COPY.reset),
+      h('button', { type: 'button', className: 'ponytail-button', disabled: !draft || busy, 'aria-describedby': 'ponytail-discard-hint', onClick: discardDraft }, COPY.discard),
     ),
-    h('p', { className: 'ponytail-hint', id: 'ponytail-reset-hint' }, EN.resetHint),
-    h('p', { className: 'ponytail-hint', id: 'ponytail-discard-hint' }, EN.discardHint),
-    message ? h('p', { role: failed ? 'alert' : 'status', className: failed ? 'ponytail-alert' : 'ponytail-status' }, `${failed && message.indexOf('Error:') !== 0 ? 'Error: ' : ''}${message}`) : null,
+    h('p', { className: 'ponytail-hint', id: 'ponytail-reset-hint' }, COPY.resetHint),
+    h('p', { className: 'ponytail-hint', id: 'ponytail-discard-hint' }, COPY.discardHint),
+    message ? h('p', { role: failed ? 'alert' : 'status', className: failed ? 'ponytail-alert' : 'ponytail-status' }, `${failed && message.indexOf('错误：') !== 0 ? '错误：' : ''}${message}`) : null,
 
     h('details', { className: 'ponytail-details' },
-      h('summary', null, EN.help),
-      h('p', null, EN.helpBody),
+      h('summary', null, COPY.help),
+      h('p', null, COPY.helpBody),
       h('ul', { className: 'ponytail-modehelp' }, MODES.concat(['inherit']).map((mode) => h('li', { key: mode }, MODE_COPY[mode]))),
     ),
   );
 }
 
-/* ---------- typed state (read-only backend view) ---------- */
+/* ---------- 紧凑状态条（保留，但更小且中文） ---------- */
+
+function isValidState(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (!MODES.includes(value.mode)) return false;
+  if (value.defaultMode !== undefined && !MODES.concat(['inherit']).includes(value.defaultMode)) return false;
+  if (value.source !== undefined && typeof value.source !== 'string') return false;
+  if (value.showBand !== undefined && typeof value.showBand !== 'boolean') return false;
+  if (value.expandedBand !== undefined && typeof value.expandedBand !== 'boolean') return false;
+  if (value.disabledSkills !== undefined && !Array.isArray(value.disabledSkills)) return false;
+  if (value.lastTest !== undefined && value.lastTest !== null && !isValidLastTest(value.lastTest)) return false;
+  return true;
+}
+
+function isValidLastTest(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (typeof value.runner !== 'string' || !value.runner) return false;
+  if (value.status === 'interrupted') return value.exitCode === null;
+  if (value.status === 'exit') {
+    return typeof value.exitCode === 'number' && Number.isSafeInteger(value.exitCode) && value.exitCode >= 0;
+  }
+  return false;
+}
+
+function lastTestText(lastTest) {
+  if (!isValidLastTest(lastTest)) return '本进程尚未记录';
+  if (lastTest.status === 'exit') return `${lastTest.runner}：退出码 ${lastTest.exitCode}`;
+  return `${lastTest.runner}：已中断`;
+}
 
 function usePonytailState(connection, sessionId) {
   const [state, setState] = React.useState(null);
@@ -443,21 +444,18 @@ function usePonytailState(connection, sessionId) {
     const activeSignal = signal || controller.signal;
     try {
       const result = await connection.rpc.call('/api', 'ponytail/state', { sessionId }, activeSignal);
-      // A response that arrived after its signal was aborted belongs to a superseded
-      // binding — it must never replace the current session's state.
       if (activeSignal.aborted) return;
       if (result && result.ok === true && isValidState(result.value)) {
-        // Defaults are applied only from a valid response; an error never implies "full".
         setState(result.value);
         setError('');
       } else if (result && result.ok === true) {
-        setError('The state response was not recognised.');
+        setError('状态响应无法识别。');
       } else {
         setError(resultError(result));
       }
     } catch (caught) {
       if (caught && caught.name === 'AbortError') return;
-      setError(caught && caught.message ? caught.message : 'Could not read Ponytail state.');
+      setError(caught && caught.message ? caught.message : '无法读取 Ponytail 状态。');
     }
   }, [connection, sessionId]);
 
@@ -465,8 +463,6 @@ function usePonytailState(connection, sessionId) {
   requestRef.current = refresh;
 
   React.useEffect(() => {
-    // New binding (session or connection): drop the previous session's state and error
-    // so an old value is never shown as if it were current.
     setState(null);
     setError('');
     let mounted = true;
@@ -475,7 +471,7 @@ function usePonytailState(connection, sessionId) {
     const run = () => {
       if (!mounted) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      if (inFlight.size > 0) return; // no overlapping requests
+      if (inFlight.size > 0) return;
       const controller = new AbortController();
       inFlight.set(sessionId, controller);
       Promise.resolve()
@@ -519,46 +515,35 @@ function mutatePrefs(scope, field, value) {
   return Promise.resolve()
     .then(() => scope.mutate([{ op: 'set', path: [field], value }], snapshot.revision))
     .then((result) => {
-      if (result === false) throw new Error('The host refused this write.');
+      if (result === false) throw new Error('宿主拒绝了这次写入。');
       return result;
     });
 }
 
-/* ---------- StatusBand ---------- */
-
 function StatusBand({ sessionId, connection, remote, layout, scope, useProjection }) {
-  const stats = useProjection('ponytailStats'); // host-provided hook; always called
+  const stats = useProjection('ponytailStats');
   const { state, error } = usePonytailState(connection, sessionId);
   const { prefs, snapshot: prefsSnapshot } = useScopePrefs(scope);
 
   const showBand = typeof prefs.showBand === 'boolean' ? prefs.showBand : (state && typeof state.showBand === 'boolean' ? state.showBand : true);
-  // Expanded comes straight from the accepted profile value (falling back to the
-  // session state) — no separate local copy, so a refused write cannot leave the band
-  // showing something the host never accepted.
   const expanded = typeof prefs.expandedBand === 'boolean' ? prefs.expandedBand : (state && typeof state.expandedBand === 'boolean' ? state.expandedBand : false);
   const [prefError, setPrefError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  // Write guard for band preference mutates: rapid clicks must not overlap.
   const prefBusyRef = React.useRef(false);
   const [notice, setNotice] = React.useState('');
 
   if (!showBand) return null;
 
   const mode = state && MODES.includes(state.mode) ? state.mode : '';
-  // Review/Audit queue model work — keep them unavailable until the typed state (and
-  // with it the disabled-skill list) is actually known.
   const skillsKnown = !!state && Array.isArray(state.disabledSkills);
   const disabledSkills = skillsKnown ? state.disabledSkills : [];
   const hasStats = isValidStats(stats);
-  // Tokens and cache are only "measured" when at least one usage report exists; a
-  // genuine zero with usageReports >= 1 is valid, usageReports 0 is not measured data.
   const hasUsage = hasStats && stats.usageReports > 0;
   const totalTokens = hasUsage ? stats.inputTokens + stats.outputTokens : null;
 
   async function changeMode(event) {
     const next = event.target.value;
     if (!MODES.includes(next) || !remote || !remote.commands || !sessionId) return;
-    // Clear the previous action error as soon as a retry starts.
     setPrefError('');
     setBusy(true);
     setNotice('');
@@ -567,7 +552,7 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
       if (!result || !result.ok) throw new Error(resultError(result));
       window.dispatchEvent(new CustomEvent('ponytail-state-change', { detail: sessionId }));
     } catch (caught) {
-      setPrefError(caught && caught.message ? caught.message : 'Could not change the mode.');
+      setPrefError(caught && caught.message ? caught.message : '切换档位失败。');
     } finally {
       setBusy(false);
     }
@@ -579,8 +564,6 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
     setBusy(true);
     setPrefError('');
     mutatePrefs(scope, field, value).catch((caught) => {
-      // The band keeps its previous appearance: expanded/showBand are read back from
-      // the host snapshot, so a refusal simply leaves them unchanged.
       setPrefError(caught && caught.message ? caught.message : failureMessage);
     }).finally(() => {
       prefBusyRef.current = false;
@@ -589,11 +572,11 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
   }
 
   function toggleExpanded() {
-    savePref('expandedBand', !expanded, 'Could not save the band preference.');
+    savePref('expandedBand', !expanded, '无法保存展开状态。');
   }
 
   function hideBand() {
-    savePref('showBand', false, 'Could not hide the band. Re-enable it in Settings → Ponytail.');
+    savePref('showBand', false, '无法隐藏状态条；可在 设置 → Ponytail 里重新打开。');
   }
 
   async function runSkill(command) {
@@ -605,7 +588,7 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
       const result = await remote.commands.execute(sessionId, command, []);
       if (!result || !result.ok) throw new Error(resultError(result));
     } catch (caught) {
-      setPrefError(caught && caught.message ? caught.message : `Could not start ${command}.`);
+      setPrefError(caught && caught.message ? caught.message : `无法启动 ${command}。`);
     } finally {
       setBusy(false);
     }
@@ -614,80 +597,75 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
   function copySummary() {
     const lines = [
       'Ponytail',
-      `Mode: ${mode || 'Unavailable'}`,
-      state && state.source ? `Source: ${state.source}` : '',
-      state && state.defaultMode ? `Profile default: ${state.defaultMode}` : '',
-      `Tokens: input ${formatCount(hasUsage ? stats.inputTokens : null)}, output ${formatCount(hasUsage ? stats.outputTokens : null)}`,
-      `Cache read ${formatCount(hasUsage ? stats.cacheReadTokens : null)}, cache write ${formatCount(hasUsage ? stats.cacheWriteTokens : null)}`,
-      `Turns: ${formatCount(hasStats ? stats.turns : null)}`,
-      `Active time: ${formatDuration(hasStats ? stats.activeMs : null)}`,
-      `Last test command: ${lastTestText(state && state.lastTest)}`,
+      `档位：${mode || '不可用'}`,
+      state && state.source ? `来源：${state.source}` : '',
+      state && state.defaultMode ? `profile 默认：${state.defaultMode}` : '',
+      `Token：输入 ${formatCount(hasUsage ? stats.inputTokens : null)}，输出 ${formatCount(hasUsage ? stats.outputTokens : null)}`,
+      `缓存读 ${formatCount(hasUsage ? stats.cacheReadTokens : null)}，缓存写 ${formatCount(hasUsage ? stats.cacheWriteTokens : null)}`,
+      `回合数：${formatCount(hasStats ? stats.turns : null)}`,
+      `活跃时长：${formatDuration(hasStats ? stats.activeMs : null)}`,
+      `最近测试命令：${lastTestText(state && state.lastTest)}`,
     ].filter(Boolean);
     const text = lines.join('\n');
     if (!navigator.clipboard || !navigator.clipboard.writeText) {
-      setPrefError('Clipboard is unavailable in this environment, so the summary was not copied.');
+      setPrefError('当前环境不可用剪贴板，摘要未复制。');
       return;
     }
     navigator.clipboard.writeText(text).then(
-      () => setNotice('Summary copied.'),
-      (caught) => setPrefError(`Copy failed: ${caught && caught.message ? caught.message : 'clipboard unavailable'}`),
+      () => setNotice('摘要已复制。'),
+      (caught) => setPrefError(`复制失败：${caught && caught.message ? caught.message : '剪贴板不可用'}`),
     );
   }
 
   const skillDisabled = busy || !remote || !sessionId;
   const prefsDisabled = busy || !prefsSnapshot || !prefsSnapshot.writable || prefsSnapshot.status !== 'ready';
 
-  return h('div', { className: 'ponytail-band-wrap' },
+  return h('div', { className: 'ponytail-band-wrap ponytail-band-compact' },
     h('div', { className: 'ponytail-band' },
       h('span', { className: 'ponytail-band-label' }, 'Ponytail'),
-      h('span', { className: 'ponytail-band-item' },
-        h('label', { htmlFor: 'ponytail-band-mode' }, 'Mode'),
-        h('select', {
-          id: 'ponytail-band-mode',
-          className: 'ponytail-select',
-          value: mode,
-          disabled: skillDisabled,
-          onChange: (event) => void changeMode(event),
-        }, h('option', { value: '' }, state ? 'Unavailable' : 'Loading…'),
-          MODES.map((value) => h('option', { key: value, value: value }, value))),
-      ),
-      h('span', { className: 'ponytail-band-item' }, 'Tokens ',
-        h('span', { className: 'ponytail-band-value' }, totalTokens === null ? 'Usage unavailable' : formatCount(totalTokens))),
-      h('span', { className: 'ponytail-band-item' }, 'Active ',
-        h('span', { className: 'ponytail-band-value' }, formatDuration(hasStats ? stats.activeMs : null))),
-      h('button', { type: 'button', className: 'ponytail-button', disabled: prefsDisabled, onClick: toggleExpanded, 'aria-expanded': expanded ? 'true' : 'false' }, expanded ? 'Collapse' : 'Expand'),
-      h('button', { type: 'button', className: 'ponytail-button', disabled: !layout || typeof layout.selectPanel !== 'function', onClick: () => layout.selectPanel(DASHBOARD_ID) }, 'Dashboard'),
-      h('button', { type: 'button', className: 'ponytail-button', disabled: prefsDisabled, onClick: hideBand }, 'Hide'),
+      h('select', {
+        id: 'ponytail-band-mode',
+        className: 'ponytail-select ponytail-select-sm',
+        value: mode,
+        disabled: skillDisabled,
+        'aria-label': 'Ponytail 档位',
+        onChange: (event) => void changeMode(event),
+      }, h('option', { value: '' }, state ? '不可用' : '读取中…'),
+        MODES.map((value) => h('option', { key: value, value: value }, value === 'lite' ? '轻量' : value === 'full' ? '标准' : value === 'ultra' ? '激进' : '关闭'))),
+      h('span', { className: 'ponytail-band-item' }, 'Token ', h('span', { className: 'ponytail-band-value' }, totalTokens === null ? '无用量' : formatCount(totalTokens))),
+      h('span', { className: 'ponytail-band-item' }, '活跃 ', h('span', { className: 'ponytail-band-value' }, formatDuration(hasStats ? stats.activeMs : null))),
+      h('button', { type: 'button', className: 'ponytail-button ponytail-button-sm', disabled: prefsDisabled, onClick: toggleExpanded, 'aria-expanded': expanded ? 'true' : 'false' }, expanded ? '收起' : '详情'),
+      h('button', { type: 'button', className: 'ponytail-button ponytail-button-sm', disabled: prefsDisabled, onClick: hideBand }, '隐藏'),
     ),
-    error ? h('p', { className: 'ponytail-band-error', role: 'alert' }, `Error: ${error} Known values are kept.`) : null,
-    prefError ? h('p', { className: 'ponytail-band-error', role: 'alert' }, `Error: ${prefError}`) : null,
+    error ? h('p', { className: 'ponytail-band-error', role: 'alert' }, `错误：${error} 已保留已知值。`) : null,
+    prefError ? h('p', { className: 'ponytail-band-error', role: 'alert' }, `错误：${prefError}`) : null,
     notice ? h('p', { className: 'ponytail-status', role: 'status' }, notice) : null,
     expanded ? h('div', { className: 'ponytail-band-details' },
       h('div', { className: 'ponytail-band-metrics' },
-        h('span', { className: 'ponytail-band-item' }, 'Input ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.inputTokens : null))),
-        h('span', { className: 'ponytail-band-item' }, 'Output ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.outputTokens : null))),
-        h('span', { className: 'ponytail-band-item' }, 'Cache read ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.cacheReadTokens : null))),
-        h('span', { className: 'ponytail-band-item' }, 'Cache write ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.cacheWriteTokens : null))),
-        h('span', { className: 'ponytail-band-item' }, 'Turns ', h('span', { className: 'ponytail-band-value' }, formatCount(hasStats ? stats.turns : null))),
-        h('span', { className: 'ponytail-band-item' }, 'Last test command ', h('span', { className: 'ponytail-band-value' }, lastTestText(state && state.lastTest))),
+        h('span', { className: 'ponytail-band-item' }, '输入 ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.inputTokens : null))),
+        h('span', { className: 'ponytail-band-item' }, '输出 ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.outputTokens : null))),
+        h('span', { className: 'ponytail-band-item' }, '缓存读 ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.cacheReadTokens : null))),
+        h('span', { className: 'ponytail-band-item' }, '缓存写 ', h('span', { className: 'ponytail-band-value' }, formatCount(hasUsage ? stats.cacheWriteTokens : null))),
+        h('span', { className: 'ponytail-band-item' }, '回合数 ', h('span', { className: 'ponytail-band-value' }, formatCount(hasStats ? stats.turns : null))),
+        h('span', { className: 'ponytail-band-item' }, '最近测试命令 ', h('span', { className: 'ponytail-band-value' }, lastTestText(state && state.lastTest))),
       ),
-      h('p', { className: 'ponytail-hint' }, 'A recorded command exit is evidence for that command only.'),
+      h('p', { className: 'ponytail-hint' }, '记录到的命令退出码只代表那一条命令。'),
       state ? h('div', { className: 'ponytail-band-metrics' },
-        h('span', { className: 'ponytail-band-item' }, 'Source ', h('span', { className: 'ponytail-band-value' }, state.source || 'Unavailable')),
-        h('span', { className: 'ponytail-band-item' }, 'Profile default ', h('span', { className: 'ponytail-band-value' }, state.defaultMode || 'Unavailable')),
+        h('span', { className: 'ponytail-band-item' }, '来源 ', h('span', { className: 'ponytail-band-value' }, state.source || '不可用')),
+        h('span', { className: 'ponytail-band-item' }, 'profile 默认 ', h('span', { className: 'ponytail-band-value' }, state.defaultMode || '不可用')),
       ) : null,
       h('div', { className: 'ponytail-actions' },
-        h('button', { type: 'button', className: 'ponytail-button', onClick: copySummary }, 'Copy summary'),
+        h('button', { type: 'button', className: 'ponytail-button ponytail-button-sm', onClick: copySummary }, '复制摘要'),
         h('button', {
-          type: 'button', className: 'ponytail-button', disabled: skillDisabled || !skillsKnown || disabledSkills.includes('ponytail-review'),
+          type: 'button', className: 'ponytail-button ponytail-button-sm', disabled: skillDisabled || !skillsKnown || disabledSkills.includes('ponytail-review'),
           'aria-describedby': 'ponytail-skill-hint', onClick: () => void runSkill('/ponytail-review'),
-        }, 'Review'),
+        }, '审查'),
         h('button', {
-          type: 'button', className: 'ponytail-button', disabled: skillDisabled || !skillsKnown || disabledSkills.includes('ponytail-audit'),
+          type: 'button', className: 'ponytail-button ponytail-button-sm', disabled: skillDisabled || !skillsKnown || disabledSkills.includes('ponytail-audit'),
           'aria-describedby': 'ponytail-skill-hint', onClick: () => void runSkill('/ponytail-audit'),
-        }, 'Audit'),
+        }, '审计'),
       ),
-      h('p', { className: 'ponytail-hint', id: 'ponytail-skill-hint' }, 'Review and Audit start model work. They stay disabled until the session state is known, and when the matching skill is disabled in profile settings.'),
+      h('p', { className: 'ponytail-hint', id: 'ponytail-skill-hint' }, '审查与审计会真正发起模型工作；在会话状态未知或对应技能在 profile 中被禁用时保持不可点。'),
     ) : null,
   );
 }
@@ -722,7 +700,7 @@ async function loadHistory(remote, signal, options) {
   // A successful list whose items are missing or not an array is a broken contract —
   // it must fail readably, never masquerade as an empty history.
   if (!listResult.value || typeof listResult.value !== 'object' || !Array.isArray(listResult.value.items)) {
-    throw new Error('The session list response was not recognised: expected a value with an items array.');
+    throw new Error('会话列表响应无法识别：期望一个带 items 数组的对象。');
   }
   const items = listResult.value.items;
 
@@ -838,7 +816,7 @@ async function loadHistory(remote, signal, options) {
         } catch (caught) {
           if (caught && caught.name === 'AbortError') return;
           row.status = 'error';
-          row.statusMessage = caught && caught.message ? caught.message : 'Could not load usage for this session.';
+          row.statusMessage = caught && caught.message ? caught.message : '无法读取该会话的用量。';
           failed += 1;
         }
         report();
@@ -860,29 +838,29 @@ async function loadHistory(remote, signal, options) {
 /* ---------- Dashboard ---------- */
 
 const RANGE_OPTIONS = [
-  { id: '7d', label: 'Last 7 days' },
-  { id: '30d', label: 'Last 30 days' },
-  { id: 'all', label: 'All' },
+  { id: '7d', label: '最近 7 天' },
+  { id: '30d', label: '最近 30 天' },
+  { id: 'all', label: '全部' },
 ];
 
 // Product copy for a history row's usage state — the internal status codes are never
 // shown to the operator as-is.
 function usageStatusLabel(row) {
-  if (row.status === 'available') return 'Available';
-  if (!row.sessionId) return 'Missing session identity';
+  if (row.status === 'available') return '可用';
+  if (!row.sessionId) return '缺少会话标识';
   switch (row.status) {
     case 'no-usage':
-      return 'No recorded usage';
+      return '无用量记录';
     case 'no-projection':
     case 'no-stats':
-      return 'Usage unavailable';
+      return '用量不可用';
     case 'migration-required':
-      return 'Needs DSH migration';
+      return '需 DSH 迁移';
     case 'error':
-      return row.statusMessage ? `Read failed: ${row.statusMessage}` : 'Read failed';
+      return row.statusMessage ? `读取失败：${row.statusMessage}` : '读取失败';
     default:
       // unknown-kind and anything unexpected still reads as a sentence, not a code.
-      return row.statusMessage ? `Usage unavailable: ${row.statusMessage}` : 'Usage unavailable';
+      return row.statusMessage ? `用量不可用：${row.statusMessage}` : '用量不可用';
   }
 }
 
@@ -903,7 +881,7 @@ function aggregate(rows) {
 function usageTable(caption, headers, rows) {
   const heading = h('tr', null, headers.map((name, i) => h('th', {key:i, scope:'col'}, name)));
   const body = rows.length ? rows.map((cells, i) => h('tr', {key:i}, cells.map((cell, j) => h('td', {key:j}, cell))))
-    : h('tr', null, h('td', {colSpan:headers.length}, 'No sessions in this selection.'));
+    : h('tr', null, h('td', {colSpan:headers.length}, '当前筛选下没有会话。'));
   const table = h('table', {className:'ponytail-table'}, h('caption', null, caption), h('thead', null, heading), h('tbody', null, body));
   return h('div', {className:'ponytail-tablewrap', tabIndex:0, role:'region', 'aria-label':caption}, table);
 }
@@ -948,7 +926,7 @@ function Dashboard({ remote, openSession }) {
         setCatalogProjects(result.projects);
       }
     } catch (caught) {
-      if (current()) setError(caught.message || 'Could not load history. Try Refresh again.');
+      if (current()) setError(caught.message || '历史读取失败，请再点一次刷新。');
     } finally {
       if (current()) { request.active = false; setLoading(false); }
     }
@@ -971,53 +949,53 @@ function Dashboard({ remote, openSession }) {
   }
   const dailyRows = [...days].sort(([a],[b]) => b.localeCompare(a)).map(([day, sessions]) => {
     const group = aggregate(sessions);
-    const count = key => group.counted ? formatCount(group.totals[key]) : 'Unavailable';
-    return [formatDayLabel(day), sessions.length, `${group.counted}/${sessions.length}`, count('inputTokens'), count('outputTokens'), group.counted ? formatDuration(group.totals.activeMs) : 'Unavailable', count('turns')];
+    const count = key => group.counted ? formatCount(group.totals[key]) : '不可用';
+    return [formatDayLabel(day), sessions.length, `${group.counted}/${sessions.length}`, count('inputTokens'), count('outputTokens'), group.counted ? formatDuration(group.totals.activeMs) : '不可用', count('turns')];
   });
   async function open(id) {
-    try {await openSession(id);} catch(caught) {setError(caught.message || 'Could not open the session. Try again.');}
+    try {await openSession(id);} catch(caught) {setError(caught.message || '打开会话失败，请重试。');}
   }
   const sessionRows = rows.map(row => [
     row.title, h('span', {className:'ponytail-id'}, row.sessionId || '—'),
-    row.updatedAtMs === null ? 'No update date' : new Date(row.updatedAtMs).toLocaleString('en-US'),
-    row.project || row.cwd || 'Unknown',
+    row.updatedAtMs === null ? '无更新日期' : new Date(row.updatedAtMs).toLocaleString('zh-CN'),
+    row.project || row.cwd || '未标注',
     // Usage cells follow the same gate as loadHistory: stats is only set when usage
     // was actually reported, so a never-measured session stays Unavailable.
-    row.stats ? formatCount(row.stats.inputTokens) : 'Unavailable',
-    row.stats ? formatCount(row.stats.outputTokens) : 'Unavailable',
-    row.stats ? formatDuration(row.stats.activeMs) : 'Unavailable',
-    row.stats ? formatCount(row.stats.turns) : 'Unavailable',
+    row.stats ? formatCount(row.stats.inputTokens) : '不可用',
+    row.stats ? formatCount(row.stats.outputTokens) : '不可用',
+    row.stats ? formatDuration(row.stats.activeMs) : '不可用',
+    row.stats ? formatCount(row.stats.turns) : '不可用',
     usageStatusLabel(row),
-    h('button', {type:'button', className:'ponytail-button', disabled:!row.sessionId || typeof openSession !== 'function', 'aria-label':`Open ${row.title}`, onClick:() => void open(row.sessionId)}, 'Open')
+    h('button', {type:'button', className:'ponytail-button', disabled:!row.sessionId || typeof openSession !== 'function', 'aria-label':`打开 ${row.title}`, onClick:() => void open(row.sessionId)}, '打开')
   ]);
   const rangeOptions = RANGE_OPTIONS.map(option => h('option', {key:option.id, value:option.id}, option.label));
-  const projectOptions = [h('option', {key:'all', value:'all'}, 'All projects'), ...catalogProjects.map(value => h('option', {key:value, value}, value))];
+  const projectOptions = [h('option', {key:'all', value:'all'}, '全部项目'), ...catalogProjects.map(value => h('option', {key:value, value}, value))];
   const filters = h('div', {className:'ponytail-filtergrid'},
-    h('label', {className:'ponytail-filter'}, 'Session updated date', h('select', {className:'ponytail-select', value:range, onChange:e => setRange(e.target.value)}, rangeOptions)),
-    h('label', {className:'ponytail-filter'}, 'Project', h('select', {className:'ponytail-select', value:project, disabled:catalogProjects.length === 0, onChange:e => setProject(e.target.value)}, projectOptions)));
-  const summaryText = summary.counted ? `Input ${formatCount(summary.totals.inputTokens)} · Output ${formatCount(summary.totals.outputTokens)} · Turn elapsed ${formatDuration(summary.totals.activeMs)} · Turns ${formatCount(summary.totals.turns)}` : 'Usage unavailable for this selection.';
+    h('label', {className:'ponytail-filter'}, '会话最后更新日期', h('select', {className:'ponytail-select', value:range, onChange:e => setRange(e.target.value)}, rangeOptions)),
+    h('label', {className:'ponytail-filter'}, '项目', h('select', {className:'ponytail-select', value:project, disabled:catalogProjects.length === 0, onChange:e => setProject(e.target.value)}, projectOptions)));
+  const summaryText = summary.counted ? `输入 ${formatCount(summary.totals.inputTokens)} · 输出 ${formatCount(summary.totals.outputTokens)} · 回合耗时 ${formatDuration(summary.totals.activeMs)} · 回合数 ${formatCount(summary.totals.turns)}` : '当前筛选下没有可用用量。';
   // Distinct copy: an empty profile vs a non-empty profile whose filter matched nothing.
   const emptyCopy = history && history.catalogTotal === 0
-    ? 'No saved sessions were returned. Use DSH, then refresh to see reported usage here.'
-    : 'No sessions match this selection. Widen the date range or pick another project.';
+    ? '没有返回任何已保存的会话。先用一下 DSH，再回来刷新即可看到上报的用量。'
+    : '当前筛选没有匹配会话。放宽日期范围或换一个项目试试。';
   return h('section', {className:'ponytail-panel ponytail-dashboard'},
     h('h2', {className:'ponytail-h'}, 'Ponytail'),
-    h('p', {className:'ponytail-sub'}, 'Whole-session reported usage, grouped by when each session was last updated.'),
+    h('p', {className:'ponytail-sub'}, '按会话最后更新时间分组的整会话用量上报。'),
     filters,
-    h('div', {className:'ponytail-actions'}, h('button', {type:'button', className:'ponytail-button', disabled:loading, onClick:() => setRefreshNonce(nonce => nonce + 1)}, loading ? 'Loading…' : 'Refresh')),
+    h('div', {className:'ponytail-actions'}, h('button', {type:'button', className:'ponytail-button', disabled:loading, onClick:() => setRefreshNonce(nonce => nonce + 1)}, loading ? '读取中…' : '刷新')),
     // While a read runs the previous selection's numbers stay hidden — stale totals are
     // never shown as current.
-    loading ? h('p', {role:'status', className:'ponytail-status'}, progress ? `Reading history: ${progress.available + progress.failed} of ${progress.total} selected sessions resolved (${progress.catalogTotal} in the profile catalog).` : 'Reading session history…') : null,
+    loading ? h('p', {role:'status', className:'ponytail-status'}, progress ? `正在读取历史：已解析 ${progress.available + progress.failed} / ${progress.total} 个选中会话（profile 目录共 ${progress.catalogTotal} 个）。` : '正在读取会话历史…') : null,
     error ? h('p', {role:'alert', className:'ponytail-alert'}, error) : null,
     !loading && history ? h('div', null,
       h('p', {className:'ponytail-summary'}, summaryText),
       // Coverage is about the selected sessions and the profile catalog only — it never
       // claims all-profile usage totals (unselected sessions were not read).
-      h('p', {className:'ponytail-note'}, `Coverage: ${summary.counted} of ${history.total} selected sessions carry reported usage (${history.available} of ${history.total} read for this selection; profile catalog: ${history.catalogTotal} sessions).`),
+      h('p', {className:'ponytail-note'}, `覆盖：${history.total} 个选中会话中有 ${summary.counted} 个带用量上报（本次筛选读到 ${history.available} / ${history.total}；profile 目录共 ${history.catalogTotal} 个会话）。`),
       history.total === 0 ? h('p', {className:'ponytail-note'}, emptyCopy) : null,
-      usageTable('By session updated date', ['Updated','Sessions','With usage','Input','Output','Turn elapsed','Turns'], dailyRows),
-      usageTable('Sessions', ['Title','Session id','Updated','Project','Input','Output','Turn elapsed','Turns','Usage status','Action'], sessionRows),
-      h('p', {className:'ponytail-note'}, 'Date filters select sessions by their last update; the date window is measured when the read starts, and a session with no update date only appears under All. Only the selected sessions are read — figures cover the whole session, including tool and approval waits in turn elapsed time. Missing usage stays unavailable. Historical test status is not available for saved sessions; the only test evidence is the current process’s last recorded test command in the status band. Cost and savings are not estimated.')
+      usageTable('按会话最后更新日期', ['日期','会话数','有用量','输入','输出','回合耗时','回合数'], dailyRows),
+      usageTable('会话', ['标题','会话 ID','更新时间','项目','输入','输出','回合耗时','回合数','用量状态','操作'], sessionRows),
+      h('p', {className:'ponytail-note'}, '日期筛选按会话最后一次更新的时间选取；时间窗口在读取开始时确定，没有更新日期的会话只会在“全部”下出现。只读取选中的会话——数字覆盖整会话，回合耗时包含工具调用与审批等待。缺失用量保持为不可用。已保存会话没有历史测试状态；唯一的测试证据是本进程最近记录过的测试命令。成本与节省不做估算。')
     ) : null
   );
 }
@@ -1028,7 +1006,7 @@ function apply(ctx) {
   ctx.inject(['locale', 'slots'], (client) => {
     const t = makeT(client.locale);
     client.effect(() => {
-      if (client.locale && typeof client.locale.register === 'function') client.locale.register('ponytail', { en: EN });
+      if (client.locale && typeof client.locale.register === 'function') client.locale.register('ponytail', { zh: COPY });
     }, 'ponytail: locale');
 
     client.effect(() => {
@@ -1062,14 +1040,14 @@ function apply(ctx) {
         available: () => true,
         ui: {
           kind: 'popupSelect',
-          options: async () => MODES.map((mode) => ({ id: mode, label: mode === 'lite' ? 'Lite' : mode === 'full' ? 'Full' : mode === 'ultra' ? 'Ultra' : 'Off', detail: MODE_COPY[mode] }))
+          options: async () => MODES.map((mode) => ({ id: mode, label: mode === 'lite' ? '轻量' : mode === 'full' ? '标准' : mode === 'ultra' ? '激进' : '关闭', detail: MODE_COPY[mode] }))
             .concat([
-              { id: 'status', label: 'Status', detail: 'Show the current Ponytail mode for this session.' },
-              { id: 'reset', label: 'Reset session override', detail: 'Return this session to the profile default.' },
-              { id: 'help', label: 'Help', detail: 'Explain modes, defaults and environment fallback.' },
+              { id: 'status', label: '当前状态', detail: '显示本会话当前的 Ponytail 档位。' },
+              { id: 'reset', label: '重置会话档位', detail: '让本会话回到 profile 默认值。' },
+              { id: 'help', label: '说明', detail: '解释各档位、默认值与环境变量回退关系。' },
             ]),
           onSelect: async (option, session) => {
-            if (!PICKER_IDS.includes(option.id)) throw new Error('Unknown Ponytail action');
+            if (!PICKER_IDS.includes(option.id)) throw new Error('未知的 Ponytail 操作');
             const result = await menu.remote.commands.execute(session.sessionId, `/ponytail ${option.id}`, []);
             if (!result || !result.ok) throw new Error(resultError(result));
             window.dispatchEvent(new CustomEvent('ponytail-state-change', { detail: session.sessionId }));
@@ -1078,7 +1056,7 @@ function apply(ctx) {
       });
     });
 
-    // 3. Status band in the composer dock (host supplies useProjection).
+    // 3. 紧凑状态条（输入框上方），可在设置页或条上“隐藏”关闭。
     client.inject(['slots', 'connection', 'remote', 'remote.commands', 'layout', 'configForms'], (services) => {
       const scope = services.configForms.get('ponytail');
       if (!scope || typeof scope.getSnapshot !== 'function' || typeof scope.mutate !== 'function') return;
@@ -1125,3 +1103,10 @@ function apply(ctx) {
 
 return { apply, SettingsCard, StatusBand, Dashboard, loadHistory };
 } });
+
+
+
+
+
+
+

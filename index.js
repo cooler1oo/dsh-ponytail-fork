@@ -73,16 +73,16 @@ const ONE_SHOT_SKILLS = ['ponytail-review', 'ponytail-audit', 'ponytail-debt', '
 // explicit (the community adapter uses z.any() here; an invalid value must fail loudly).
 export const Config = z.object({
   defaultMode: z.union([z.const('inherit'), ...RUNTIME_MODES.map(mode => z.const(mode))]).default('inherit').volatile()
-    .description('Session default intensity for this profile. "inherit" follows PONYTAIL_DEFAULT_MODE, then the upstream ponytail config file, then "full".'),
+    .description('本 profile 的默认强度档位。"inherit" 表示跟随 PONYTAIL_DEFAULT_MODE，其次上游 ponytail 配置文件，最后回退 "full"。'),
   // Opt-OUT list (matches the community settings contract): names present here are
   // removed from ctx.skills AND their one-shot commands. Only the five optional
   // skills can be named — `ponytail` itself is always registered.
   disabledSkills: z.array(z.union(ONE_SHOT_SKILLS.map(skill => z.const(skill)))).default([]).volatile()
-    .description('Optional skills to keep out of this profile: ponytail-review, ponytail-audit, ponytail-debt, ponytail-gain, ponytail-help. The core ruleset, the ponytail skill and /ponytail are never removed.'),
+    .description('要从本 profile 移除的可选技能：ponytail-review、ponytail-audit、ponytail-debt、ponytail-gain、ponytail-help。核心规则集、ponytail 技能与 /ponytail 命令永不移除。'),
   showBand: z.boolean().default(true).volatile()
-    .description('Show the native status band that reports the active Ponytail level for this session.'),
+    .description('（遗留字段）旧版本的会话状态条开关；本 fork 已移除状态条，该值不再生效。'),
   expandedBand: z.boolean().default(false).volatile()
-    .description('Render the native status band in its expanded form, with the effective default and where it comes from.'),
+    .description('（遗留字段）旧版本状态条的展开开关；本 fork 已移除状态条，该值不再生效。'),
 })
 
 /**
@@ -101,11 +101,11 @@ const SECTION_ORDER = 40
 
 const MODE_HINT = `[${[...RUNTIME_MODES, 'help|status|reset|default <mode>'].join('|')}]`
 const COMMAND_HELP =
-  `Ponytail (dsh adapter): /ponytail lite|full|ultra|off switches this session; ` +
-  `/ponytail status shows this profile's effective default and where it comes from; /ponytail reset drops this session's override; ` +
-  `/ponytail default <mode> saves the upstream global default (${defaultFileHint()}), which a profile config.defaultMode can still override. ` +
-  'One-shots: /ponytail-review, /ponytail-audit, /ponytail-debt, /ponytail-gain, /ponytail-help. ' +
-  "Deactivate with 'stop ponytail' or 'normal mode'. Session levels are saved: they survive a restart until reset or switched."
+  `Ponytail（DSH 适配）：/ponytail lite|full|ultra|off 切换本会话档位；` +
+  `/ponytail status 显示本 profile 的生效默认值及其来源；/ponytail reset 清除本会话的覆盖；` +
+  `/ponytail default <mode> 保存上游全局默认值（${defaultFileHint()}），profile 的 config.defaultMode 仍可覆盖它。` +
+  '一次性技能：/ponytail-review、/ponytail-audit、/ponytail-debt、/ponytail-gain、/ponytail-help。' +
+  "关闭方式：说 'stop ponytail' 或 'normal mode'。会话档位会落盘：重启后仍保留，直到重置或再次切换。"
 
 function defaultFileHint() {
   // Upstream getConfigPath(): $XDG_CONFIG_HOME/ponytail/config.json, else
@@ -153,18 +153,18 @@ function parsePonytailInput(input, currentMode) {
     return { type: 'set-mode', mode: 'resume' }
   }
   const [head, ...rest] = text.split(/\s+/)
-  if (head === 'status') return rest.length ? { type: 'invalid', reason: 'status takes no arguments' } : { type: 'status' }
-  if (head === 'reset') return rest.length ? { type: 'invalid', reason: 'reset takes no arguments' } : { type: 'reset' }
-  if (head === 'help') return rest.length ? { type: 'invalid', reason: 'help takes no arguments' } : { type: 'help' }
+  if (head === 'status') return rest.length ? { type: 'invalid', reason: 'status 不接受参数' } : { type: 'status' }
+  if (head === 'reset') return rest.length ? { type: 'invalid', reason: 'reset 不接受参数' } : { type: 'reset' }
+  if (head === 'help') return rest.length ? { type: 'invalid', reason: 'help 不接受参数' } : { type: 'help' }
   if (head === 'default') {
-    if (rest.length !== 1) return { type: 'invalid', reason: 'usage: /ponytail default [lite|full|ultra|off]' }
+    if (rest.length !== 1) return { type: 'invalid', reason: '用法：/ponytail default [lite|full|ultra|off]' }
     const mode = normalizeMode(rest[0])
-    return mode ? { type: 'set-default', mode } : { type: 'invalid', reason: `"${rest[0]}" is not a runtime level (off|lite|full|ultra)` }
+    return mode ? { type: 'set-default', mode } : { type: 'invalid', reason: `"${rest[0]}" 不是运行时档位（off|lite|full|ultra）` }
   }
-  if (head === 'review') return { type: 'invalid', reason: 'review is a one-shot skill: use /ponytail-review' }
+  if (head === 'review') return { type: 'invalid', reason: 'review 是一次性技能：请用 /ponytail-review' }
   const mode = normalizeMode(head)
-  if (!mode) return { type: 'invalid', reason: `unknown argument "${text}". ${COMMAND_HELP}` }
-  if (rest.length) return { type: 'invalid', reason: `"${head}" takes no further arguments` }
+  if (!mode) return { type: 'invalid', reason: `未知参数 "${text}"。${COMMAND_HELP}` }
+  if (rest.length) return { type: 'invalid', reason: `"${head}" 不接受更多参数` }
   return { type: 'set-mode', mode }
 }
 
@@ -331,7 +331,7 @@ export function apply(ctx, config = {}) {
   function oneShotDefinition(skillName) {
     return {
       name: skillName,
-      description: `Run the ${skillName} one-shot skill`,
+      description: `运行 ${skillName} 一次性技能`,
       // attachments: true matches the host contract (dsh-commands enforces a
       // BOOLEAN flag here, and admits submitted attachments into ImageBlock/
       // FileBlock before the handler runs). Admitted attachments ride along
@@ -348,7 +348,7 @@ export function apply(ctx, config = {}) {
           cwd: agent?.session?.header?.cwd,
           signal,
         })
-        if (loaded === undefined) return { kind: 'error', text: `skill "${skillName}" is not available` }
+        if (loaded === undefined) return { kind: 'error', text: `技能 "${skillName}" 不可用` }
         const notes = String(rawInput ?? '').trim()
         // Canonical <skill_content> first (the harness renderer, verbatim), then
         // the user's own message with their notes and any admitted attachments.
@@ -361,7 +361,7 @@ export function apply(ctx, config = {}) {
           content: blocks,
           source: { kind: 'skill-invocation', name: skillName, form: 'instructions' },
         }))
-        return { kind: 'success', text: `Queued ${skillName} for the agent.` }
+        return { kind: 'success', text: `已把 ${skillName} 排给 agent。` }
       },
     }
   }
@@ -416,7 +416,7 @@ export function apply(ctx, config = {}) {
     // settings change can never drop it.
     commandCtx.commands.register({
       name: 'ponytail',
-      description: 'Set or show Ponytail lazy senior dev intensity (lite/full/ultra/off)',
+      description: '设置或查看 Ponytail 档位（lite/full/ultra/off）',
       input: { hint: MODE_HINT },
       handler: ({ agent, rawInput }) => {
         const parsed = parsePonytailInput(rawInput, effectiveMode(agent))
@@ -431,10 +431,10 @@ export function apply(ctx, config = {}) {
             const override = store.modeFor(sessionKey(agent), null)
             const configured = configuredDefaultMode()
             let source
-            if (override) source = 'session override'
-            else if (configured !== 'inherit') source = `profile config.defaultMode (${configured})`
-            else source = 'default: PONYTAIL_DEFAULT_MODE / ponytail config file / full'
-            return { kind: 'success', text: `Ponytail: ${mode} — ${source}. This session's level is saved and survives a restart.` }
+            if (override) source = '会话覆盖'
+            else if (configured !== 'inherit') source = `profile 配置 defaultMode（${configured}）`
+            else source = '默认：PONYTAIL_DEFAULT_MODE / ponytail 配置文件 / full'
+            return { kind: 'success', text: `Ponytail：${mode} — ${source}。本会话档位已保存，重启后仍生效。` }
           }
           case 'reset': {
             forgetMode(sessionKey(agent))
@@ -443,24 +443,24 @@ export function apply(ctx, config = {}) {
               content: [{ type: 'text', text: mode === 'off' ? 'PONYTAIL MODE OFF' : `PONYTAIL MODE CHANGED — level: ${mode}` }],
               source: { kind: 'ponytail' },
             }))
-            return { kind: 'success', text: `Session override cleared; ponytail is ${mode}.` }
+            return { kind: 'success', text: `已清除会话覆盖；当前 Ponytail 为 ${mode}。` }
           }
           case 'set-default': {
             try {
               const written = writeDefaultMode(parsed.mode)
-              if (!written) return { kind: 'error', text: `Failed to save default: "${parsed.mode}" is not a runtime level.` }
+              if (!written) return { kind: 'error', text: `保存默认值失败："${parsed.mode}" 不是运行时档位。` }
               const effective = getDefaultMode()
               let note
               if (effective !== written) {
-                note = `Saved ${written}, but PONYTAIL_DEFAULT_MODE keeps the effective upstream default at ${effective}.`
+                note = `已保存 ${written}，但 PONYTAIL_DEFAULT_MODE 让实际生效的上游默认仍是 ${effective}。`
               } else if (configuredDefaultMode() !== 'inherit' && configuredDefaultMode() !== written) {
-                note = `Saved global ponytail default: ${written}. This profile's config.defaultMode (${configuredDefaultMode()}) still overrides it — /ponytail status shows what is actually in effect.`
+                note = `已保存全局 ponytail 默认值：${written}。本 profile 的 config.defaultMode（${configuredDefaultMode()}）仍会覆盖它——用 /ponytail status 查看实际生效值。`
               } else {
-                note = `Saved global ponytail default: ${written}.`
+                note = `已保存全局 ponytail 默认值：${written}。`
               }
               return { kind: 'success', text: note }
             } catch (error) {
-              return { kind: 'error', text: `Failed to save default: ${error.message}` }
+              return { kind: 'error', text: `保存默认值失败：${error.message}` }
             }
           }
           case 'set-mode': {
@@ -472,7 +472,7 @@ export function apply(ctx, config = {}) {
               content: [{ type: 'text', text: mode === 'off' ? 'PONYTAIL MODE OFF' : `PONYTAIL MODE CHANGED — level: ${mode}` }],
               source: { kind: 'ponytail' },
             }))
-            return { kind: 'success', text: `Ponytail mode set to ${mode} for this session.` }
+            return { kind: 'success', text: `本会话 Ponytail 档位已设为 ${mode}。` }
           }
           default:
             // Invalid input: state untouched, no model-visible notice.
@@ -557,7 +557,7 @@ export function apply(ctx, config = {}) {
             value: {
               mode: store.modeFor(sessionId, defaultMode),
               defaultMode,
-              source: store.modeFor(sessionId, null) ? 'Session override' : configuredDefaultMode() === 'inherit' ? 'Upstream default' : 'Profile default',
+              source: store.modeFor(sessionId, null) ? '会话覆盖' : configuredDefaultMode() === 'inherit' ? '上游默认' : 'profile 默认',
               showBand: configValue(config.showBand) ?? true,
               expandedBand: configValue(config.expandedBand) ?? false,
               disabledSkills: [...disabledSet()],
@@ -658,4 +658,6 @@ function humanUserText(message) {
   if (message?.role !== 'user' || message?.source?.kind !== 'user') return ''
   return messageText(message)
 }
+
+
 

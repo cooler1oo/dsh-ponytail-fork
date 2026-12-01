@@ -1,14 +1,22 @@
-# 交付说明 — @kb1slnlabs/dsh-ponytail 5.3.3-dsh.8
+# 交付说明 — @kb1slnlabs/dsh-ponytail 5.3.3-dsh.9
 
 本包是 `5.3.3-dsh.6` 的 fork，补齐上游 Ponytail 的 DSH 适配缺口，规则文本零改写。
 
 ## 安装到桌面端
 
-```powershell
-dsh plugin --profile desktop add "C:\Users\39681\Doubao\chats\2026-11-30\new-chat-3\ponytail-dsh\kb1slnlabs-dsh-ponytail-5.3.3-dsh.8.tgz"
-```
+`desktop` profile 由 Electron 应用独占管理，`dsh plugin --profile desktop add` 会被 CLI 拒绝。本机已按手工路径装好：
 
-安装后重启 DeepSeek Harness，`/ponytail status` 可验证设置卡与状态条。
+1. `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 指向本目录 tgz，`dsh.profile.bundles` 追加 `@kb1slnlabs/dsh-ponytail`；
+2. `node_modules/@kb1slnlabs/dsh-ponytail` 直接替换为 tgz 解包内容（旧内容留在 `.dsh-ponytail-v8-backup`）；
+3. `pnpm-lock.yaml` 的 specifier / tarball / integrity 已同步为新包。
+
+重启 DeepSeek Harness 后，`/ponytail status` 可验证设置卡与状态条。回滚用 `package.json.bak-ponytail-20261201`。
+
+## 界面全量汉化 + 状态条紧凑化（dsh.9）
+
+- **状态条**：保留，改为紧凑版——12px 字号、4px/8px 内边距、小号下拉与按钮；只显示 `Ponytail`、档位下拉、`Token`、`活跃`，右侧「详情 / 隐藏」两个小按钮；展开区补 输入/输出/缓存读/缓存写/回合数/最近测试/来源/profile 默认 + 复制摘要、审查、审计。
+- **文案**：`client.js` 的 `COPY` 表整体改为中文并 `locale.register('ponytail', { zh: COPY })`；设置页、看板、命令菜单、状态条、错误提示全部中文；`index.js` 的 Config 描述、`COMMAND_HELP`、命令/技能/状态/错误与参数解析报错全部中文。
+- **不改的部分**：注入模型的 `PONYTAIL MODE CHANGED` 信号保持英文（功能协议，不是 UI）；`SKILL.md` 与上游逐字节一致（parity 测试守着）；命令名 `/ponytail*` 与档位标识 `lite/full/ultra/off` 保持英文标识。
 
 ## 本次改了什么
 
@@ -36,9 +44,11 @@ dsh plugin --profile desktop add "C:\Users\39681\Doubao\chats\2026-11-30\new-cha
   - S2 `PONYTAIL_DEFAULT_MODE=off`：父与子提示词都不含规则（3116 字符）。
   - S3 口头 `stop ponytail`：档位落盘为 `off`，派生子代理继承 `off`；触发回合自身仍带规则（assembly 先于 pre-step，属已记录行为）。
 - 打包产物复跑：`SIM_PACKAGE=<tgz> node test/sim/scenarios.mjs` → **13/13 通过**，即 tgz 装进干净 profile 后行为与工作树一致（排除 `files` 白名单漏文件）。
-- 打包：`npm pack` 产出 `kb1slnlabs-dsh-ponytail-5.3.3-dsh.8.tgz`（185,564 字节），4 个新模块均在包内。
+- 打包：`npm pack` 产出 `kb1slnlabs-dsh-ponytail-5.3.3-dsh.9.tgz`（189,098 字节），4 个新模块均在包内。
 
 ## 未验证项
 
 - 桌面端 UI（设置卡、状态条、仪表盘）未在本机实测，需你按上面命令安装后确认（工单 T8-3 仍为 `PENDING-USER`）。
 - 模拟测试用的是 mock provider，验证的是“宿主组装出的提示词与档位传播”，不等于对 DeepSeek 真实模型的输出质量评估。
+
+
