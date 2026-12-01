@@ -175,7 +175,7 @@ const STYLE = [
   '.ponytail-modehelp{margin:0 0 0;padding-left:18px}',
   '.ponytail-panel :focus-visible,.ponytail-band-wrap :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4c8dff);outline-offset:2px}',
   /* status band */
-  '.ponytail-band-wrap{display:flex;flex-direction:column;align-items:flex-start;width:fit-content;max-width:100%;margin:0 auto;color:var(--dsw-alias-label-primary,#e8e8ea)}',
+  '.ponytail-band-wrap{display:flex;flex-direction:column;align-items:center;width:fit-content;max-width:100%;margin:0 auto;color:var(--dsw-alias-label-primary,#e8e8ea)}',
   '.ponytail-band{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l4,#3a3a42);border-radius:10px;background:var(--dsw-alias-bg-layer-3,#26262c);color:var(--dsw-alias-label-primary,#e8e8ea);font-size:14px}',
   // 隐藏后的收放入口：居中一个极小的 Ponytail 胶囊，点一下恢复整条状态条。
   '.ponytail-band-collapsed{display:flex;justify-content:center;width:100%}',
@@ -192,7 +192,7 @@ const STYLE = [
   '.ponytail-band-compact .ponytail-band{padding:3px 10px;gap:8px;font-size:12px;border-radius:999px;line-height:1.3;width:fit-content;max-width:100%}',
   '.ponytail-band-compact .ponytail-band-label{font-size:12px}',
   '.ponytail-band-compact .ponytail-band-item{gap:4px}',
-  '.ponytail-band-compact .ponytail-band-details{gap:8px;margin-top:8px;padding-top:8px;font-size:12px}',
+  '.ponytail-band-compact .ponytail-band-details{gap:8px;margin-top:8px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l4,#3a3a42);border-radius:10px;background:var(--dsw-alias-bg-layer-2,#1f1f24);font-size:12px;width:100%;box-sizing:border-box}',
   '.ponytail-band-compact .ponytail-band-error{margin:6px 0 0;font-size:12px}',
   '.ponytail-select-sm{min-width:84px;padding:2px 6px;font-size:12px;border-radius:6px}',
   '.ponytail-button-sm{padding:2px 8px;font-size:12px;border-radius:6px}',
