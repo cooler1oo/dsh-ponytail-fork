@@ -1,4 +1,4 @@
-# 交付说明 — @kb1slnlabs/dsh-ponytail 5.3.3-dsh.9
+# 交付说明 — @kb1slnlabs/dsh-ponytail 5.3.3-dsh.10
 
 本包是 `5.3.3-dsh.6` 的 fork，补齐上游 Ponytail 的 DSH 适配缺口，规则文本零改写。
 
@@ -12,7 +12,15 @@
 
 重启 DeepSeek Harness 后，`/ponytail status` 可验证设置卡与状态条。回滚用 `package.json.bak-ponytail-20261201`。
 
-## 界面全量汉化 + 状态条紧凑化（dsh.9）
+## 第二轮反馈（dsh.10）
+
+**用量面板只统计 DSH 会话。** `loadHistory` 在映射完元数据后先做隔离，再进目录与冷读：`%USERPROFILE%\Doubao\chats\…`（豆包客户端与 DSH 共用同一 session store，这是它在列表里出现的原因）与 `%USERPROFILE%\.dsh\profiles\probe…`（测试探针）两个前缀的行直接丢弃，既不进「共 N 个会话」，也不会发 `session.projections` 冷读。面板文案同步标注“已排除豆包客户端与测试探针”。
+
+**状态条改为居中胶囊。** `.ponytail-band-wrap` 改为 `width:fit-content;margin:0 auto`，条体 `border-radius:999px` + 3px/10px 内边距，条与内容贴合，不再拉满一行留大白。
+
+**隐藏后可一键收放。** `showBand=false` 时不再返回 null，而是渲染居中的小胶囊按钮「Ponytail」，点一下即恢复整条状态条；设置页开关仍保留。
+
+## 界面全量汉化 + 状态条紧凑化（dsh.10）
 
 - **状态条**：保留，改为紧凑版——12px 字号、4px/8px 内边距、小号下拉与按钮；只显示 `Ponytail`、档位下拉、`Token`、`活跃`，右侧「详情 / 隐藏」两个小按钮；展开区补 输入/输出/缓存读/缓存写/回合数/最近测试/来源/profile 默认 + 复制摘要、审查、审计。
 - **文案**：`client.js` 的 `COPY` 表整体改为中文并 `locale.register('ponytail', { zh: COPY })`；设置页、看板、命令菜单、状态条、错误提示全部中文；`index.js` 的 Config 描述、`COMMAND_HELP`、命令/技能/状态/错误与参数解析报错全部中文。
@@ -37,18 +45,20 @@
 
 三层全绿，全部在本机真实执行：
 
-- 单元测试：`npm test` → **36/36 通过**（含 5 个 SKILL.md 与上游字节一致、`ponytail-help` 差异受约束、谱系继承与环保护）。
+- 单元测试：`npm test` → **37/37 通过**（含 5 个 SKILL.md 与上游字节一致、`ponytail-help` 差异受约束、谱系继承与环保护）。
 - rc.5 集成冒烟：`node test/integration/rc5-smoke.mjs` → **7/7 通过**（段存在、规则 2859 字符、6 技能、6 命令、off 档为 0、临时 profile 自清理）。
 - 真实宿主模拟：`node test/sim/scenarios.mjs` → **13/13 通过**。用本地 Anthropic 兼容 mock provider 顶替 DeepSeek，跑的是真实宿主循环（agent → `subagent` 工具 → 派生子代理 → follow-up），断言直接读 mock 记录到的请求体：
   - S1 默认档：父提示词带规则（5977 字符），派生子代理请求同样带规则。
   - S2 `PONYTAIL_DEFAULT_MODE=off`：父与子提示词都不含规则（3116 字符）。
   - S3 口头 `stop ponytail`：档位落盘为 `off`，派生子代理继承 `off`；触发回合自身仍带规则（assembly 先于 pre-step，属已记录行为）。
 - 打包产物复跑：`SIM_PACKAGE=<tgz> node test/sim/scenarios.mjs` → **13/13 通过**，即 tgz 装进干净 profile 后行为与工作树一致（排除 `files` 白名单漏文件）。
-- 打包：`npm pack` 产出 `kb1slnlabs-dsh-ponytail-5.3.3-dsh.9.tgz`（189,098 字节），4 个新模块均在包内。
+- 打包：`npm pack` 产出 `kb1slnlabs-dsh-ponytail-5.3.3-dsh.10.tgz`（189,862 字节），4 个新模块均在包内。
 
 ## 未验证项
 
 - 桌面端 UI（设置卡、状态条、仪表盘）未在本机实测，需你按上面命令安装后确认（工单 T8-3 仍为 `PENDING-USER`）。
 - 模拟测试用的是 mock provider，验证的是“宿主组装出的提示词与档位传播”，不等于对 DeepSeek 真实模型的输出质量评估。
+
+
 
 

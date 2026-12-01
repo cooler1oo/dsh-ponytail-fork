@@ -1,6 +1,6 @@
 /* Ponytail native DSH client (rc3). Plain JS + React.createElement, no JSX, no bundler.
    Loaded by the host module loader; `react` comes from the host. Exports for the host:
-   { apply, SettingsCard, StatusBand, Dashboard, loadHistory }. */
+   { apply, SettingsCard, StatusBand, Dashboard, loadHistory, isForeignProject }. */
 window.__ModuleLoader__.load({ id: '@kb1slnlabs/dsh-ponytail', factory: (require) => {
 const React = require('react');
 const h = React.createElement;
@@ -175,8 +175,11 @@ const STYLE = [
   '.ponytail-modehelp{margin:0 0 0;padding-left:18px}',
   '.ponytail-panel :focus-visible,.ponytail-band-wrap :focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4c8dff);outline-offset:2px}',
   /* status band */
-  '.ponytail-band-wrap{color:var(--dsw-alias-label-primary,#e8e8ea)}',
+  '.ponytail-band-wrap{display:flex;flex-direction:column;align-items:flex-start;width:fit-content;max-width:100%;margin:0 auto;color:var(--dsw-alias-label-primary,#e8e8ea)}',
   '.ponytail-band{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l4,#3a3a42);border-radius:10px;background:var(--dsw-alias-bg-layer-3,#26262c);color:var(--dsw-alias-label-primary,#e8e8ea);font-size:14px}',
+  // 隐藏后的收放入口：居中一个极小的 Ponytail 胶囊，点一下恢复整条状态条。
+  '.ponytail-band-collapsed{display:flex;justify-content:center;width:100%}',
+  '.ponytail-band-open{padding:2px 10px;font-size:12px;line-height:1.6;border-radius:999px;color:var(--dsw-alias-label-secondary,#a5a5ad)}',
   '.ponytail-band-label{font-weight:600}',
   '.ponytail-band-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary,#a5a5ad)}',
   '.ponytail-band-value{color:var(--dsw-alias-label-primary,#e8e8ea)}',
@@ -185,8 +188,8 @@ const STYLE = [
   '.ponytail-band-details .ponytail-actions,.ponytail-band-details .ponytail-hint{margin-top:0}',
   '.ponytail-band-metrics{display:flex;flex-wrap:wrap;gap:8px 18px}',
   '.ponytail-band-error{margin:8px 0 0;font-size:13px;color:inherit;font-weight:500}',
-  /* 紧凑状态条：单行、更小的字号与内边距，只保留档位、Token、活跃时长与两个按钮 */
-  '.ponytail-band-compact .ponytail-band{padding:4px 8px;gap:8px;font-size:12px;border-radius:8px;line-height:1.3}',
+  /* 紧凑状态条：居中、宽度贴合内容、单行、更小的字号与内边距 */
+  '.ponytail-band-compact .ponytail-band{padding:3px 10px;gap:8px;font-size:12px;border-radius:999px;line-height:1.3;width:fit-content;max-width:100%}',
   '.ponytail-band-compact .ponytail-band-label{font-size:12px}',
   '.ponytail-band-compact .ponytail-band-item{gap:4px}',
   '.ponytail-band-compact .ponytail-band-details{gap:8px;margin-top:8px;padding-top:8px;font-size:12px}',
@@ -532,8 +535,6 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
   const prefBusyRef = React.useRef(false);
   const [notice, setNotice] = React.useState('');
 
-  if (!showBand) return null;
-
   const mode = state && MODES.includes(state.mode) ? state.mode : '';
   const skillsKnown = !!state && Array.isArray(state.disabledSkills);
   const disabledSkills = skillsKnown ? state.disabledSkills : [];
@@ -620,6 +621,18 @@ function StatusBand({ sessionId, connection, remote, layout, scope, useProjectio
   const skillDisabled = busy || !remote || !sessionId;
   const prefsDisabled = busy || !prefsSnapshot || !prefsSnapshot.writable || prefsSnapshot.status !== 'ready';
 
+  // 隐藏后不留空档：在输入框上方居中留一个极小胶囊按钮，点一下即可恢复整条状态条。
+  if (!showBand) {
+    return h('div', { className: 'ponytail-band-collapsed' },
+      h('button', {
+        type: 'button',
+        className: 'ponytail-button ponytail-button-sm ponytail-band-open',
+        disabled: prefsDisabled,
+        title: '显示 Ponytail 状态条',
+        onClick: () => savePref('showBand', true, '无法显示状态条；可在 设置 → Ponytail 里重新打开。'),
+      }, 'Ponytail'));
+  }
+
   return h('div', { className: 'ponytail-band-wrap ponytail-band-compact' },
     h('div', { className: 'ponytail-band' },
       h('span', { className: 'ponytail-band-label' }, 'Ponytail'),
@@ -684,6 +697,20 @@ function projectKeyOf(row) {
   return row.project || row.cwd || '';
 }
 
+// 用量面板只统计 DSH 自己的会话。豆包客户端与 DSH 共用同一个 session store，
+// 它的聊天目录（%USERPROFILE%\Doubao\chats\…）会混进列表；测试探针 profile 同理。
+// 这些行在读取 projection 之前就被剔除，既不进目录总数，也不发冷读请求。
+const FOREIGN_PROJECT_MARKERS = [
+  /\\Doubao\\chats\\/i,
+  /\\.dsh\\profiles\\probe/i,
+];
+
+function isForeignProject(key) {
+  if (typeof key !== 'string' || !key) return false;
+  const normalized = key.replace(/[\u002f]+/g, '\\');
+  return FOREIGN_PROJECT_MARKERS.some((pattern) => pattern.test(normalized));
+}
+
 async function loadHistory(remote, signal, options) {
   if (!remote || !remote.session || typeof remote.session.list !== 'function') {
     throw new Error('loadHistory needs remote.session.list');
@@ -723,13 +750,16 @@ async function loadHistory(remote, signal, options) {
     };
   });
 
-  // The catalog is the whole profile: every metadata row and every project it names.
-  // It is computed from metadata only — cheap — so the filter dropdowns stay stable
-  // while a narrower selection is being read.
-  const catalogTotal = allRows.length;
+  // 先隔离：非 DSH 会话（豆包客户端聊天目录、测试探针 profile）在这里直接丢弃。
+  const dshRows = allRows.filter((row) => !isForeignProject(projectKeyOf(row)));
+
+  // The catalog is the whole profile's DSH sessions: every metadata row and every
+  // project it names. It is computed from metadata only — cheap — so the filter
+  // dropdowns stay stable while a narrower selection is being read.
+  const catalogTotal = dshRows.length;
   const projects = [];
   const seenProjects = new Set();
-  for (const row of allRows) {
+  for (const row of dshRows) {
     const key = projectKeyOf(row);
     if (key && !seenProjects.has(key)) {
       seenProjects.add(key);
@@ -740,7 +770,7 @@ async function loadHistory(remote, signal, options) {
   // Filtering happens on metadata, BEFORE any remote.session.projections request: an
   // out-of-window or undated row, and a row from another project, is never read cold.
   // An undated row is excluded by any date window and included when updatedSince is null.
-  const rows = allRows.filter((row) => {
+  const rows = dshRows.filter((row) => {
     if (updatedSince !== null && !(row.updatedAtMs !== null && row.updatedAtMs >= updatedSince)) return false;
     if (selectedProject !== 'all' && projectKeyOf(row) !== selectedProject) return false;
     return true;
@@ -985,13 +1015,13 @@ function Dashboard({ remote, openSession }) {
     h('div', {className:'ponytail-actions'}, h('button', {type:'button', className:'ponytail-button', disabled:loading, onClick:() => setRefreshNonce(nonce => nonce + 1)}, loading ? '读取中…' : '刷新')),
     // While a read runs the previous selection's numbers stay hidden — stale totals are
     // never shown as current.
-    loading ? h('p', {role:'status', className:'ponytail-status'}, progress ? `正在读取历史：已解析 ${progress.available + progress.failed} / ${progress.total} 个选中会话（profile 目录共 ${progress.catalogTotal} 个）。` : '正在读取会话历史…') : null,
+    loading ? h('p', {role:'status', className:'ponytail-status'}, progress ? `正在读取历史：已解析 ${progress.available + progress.failed} / ${progress.total} 个选中会话（共 ${progress.catalogTotal} 个 DSH 会话）。` : '正在读取会话历史…') : null,
     error ? h('p', {role:'alert', className:'ponytail-alert'}, error) : null,
     !loading && history ? h('div', null,
       h('p', {className:'ponytail-summary'}, summaryText),
       // Coverage is about the selected sessions and the profile catalog only — it never
       // claims all-profile usage totals (unselected sessions were not read).
-      h('p', {className:'ponytail-note'}, `覆盖：${history.total} 个选中会话中有 ${summary.counted} 个带用量上报（本次筛选读到 ${history.available} / ${history.total}；profile 目录共 ${history.catalogTotal} 个会话）。`),
+      h('p', {className:'ponytail-note'}, `覆盖：${history.total} 个选中会话中有 ${summary.counted} 个带用量上报（本次筛选读到 ${history.available} / ${history.total}；共 ${history.catalogTotal} 个 DSH 会话（已排除豆包客户端与测试探针））。`),
       history.total === 0 ? h('p', {className:'ponytail-note'}, emptyCopy) : null,
       usageTable('按会话最后更新日期', ['日期','会话数','有用量','输入','输出','回合耗时','回合数'], dailyRows),
       usageTable('会话', ['标题','会话 ID','更新时间','项目','输入','输出','回合耗时','回合数','用量状态','操作'], sessionRows),
@@ -1101,8 +1131,9 @@ function apply(ctx) {
   });
 }
 
-return { apply, SettingsCard, StatusBand, Dashboard, loadHistory };
+return { apply, SettingsCard, StatusBand, Dashboard, loadHistory, isForeignProject };
 } });
+
 
 
 
