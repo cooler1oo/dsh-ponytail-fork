@@ -1,0 +1,6 @@
+*.tgz
+*.bak
+*.bak-*
+*.lock
+.DS_Store
+node_modules/

@@ -15,13 +15,13 @@
     "minimal-code"
   ],
   "license": "MIT",
-  "homepage": "https://github.com/KB1SLN-Labs/dsh-ponytail#readme",
+  "homepage": "https://github.com/cooler1oo/dsh-ponytail-fork#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KB1SLN-Labs/dsh-ponytail.git"
+    "url": "git+https://github.com/cooler1oo/dsh-ponytail-fork.git"
   },
   "bugs": {
-    "url": "https://github.com/KB1SLN-Labs/dsh-ponytail/issues"
+    "url": "https://github.com/cooler1oo/dsh-ponytail-fork/issues"
   },
   "type": "module",
   "main": "index.js",
