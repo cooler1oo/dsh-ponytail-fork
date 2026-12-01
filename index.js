@@ -571,6 +571,51 @@ export function apply(ctx, config = {}) {
     })
   })
 
+  // 标题源：session.list 只给元数据，用户看到的名字在 ctx.sessions 的内存快照里。
+  const PONYTAIL_TITLES_PATH = '/api/ponytail/titles'
+  ctx.inject(['connection', 'sessions'], (titlesCtx) => {
+    titlesCtx.connection.fetch.register({
+      path: PONYTAIL_TITLES_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        let body
+        try {
+          body = await request.json()
+        } catch {
+          return Response.json({ error: 'body is not JSON' }, { status: 400, headers: { 'cache-control': 'no-store' } })
+        }
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          body.type !== 'client-request' ||
+          typeof body.rpcId !== 'string' ||
+          body.rpcId.length === 0 ||
+          body.method !== 'ponytail/titles'
+        ) {
+          return Response.json({ error: 'invalid titles request' }, { status: 400, headers: { 'cache-control': 'no-store' } })
+        }
+        let titles = {}
+        try {
+          const snapshot = titlesCtx.sessions.list.getSnapshot()
+          const byId = snapshot && snapshot.byId ? snapshot.byId : {}
+          for (const key of Object.keys(byId)) {
+            const summary = byId[key]
+            if (summary && typeof summary.title === 'string' && summary.title.trim()) titles[key] = summary.title.trim()
+          }
+        } catch {
+          // 标题只是显示增强：宿主快照不可读时回落到元数据标题，不影响用量读取。
+          titles = {}
+        }
+        return Response.json({
+          type: 'server-response',
+          rpcId: body.rpcId,
+          result: { ok: true, value: { titles } },
+        }, { headers: { 'cache-control': 'no-store' } })
+      },
+    })
+  })
+
   // Diagnostics for the rc.5 smoke harness only: inert unless PONYTAIL_TEST_LOG is
   // set, and it never alters an assembly or a decision.
   if (process.env.PONYTAIL_TEST_LOG) {

@@ -145,7 +145,7 @@ function abortError() {
 /* ---------- scoped CSS (host theme tokens, with preview fallbacks) ---------- */
 
 const STYLE = [
-  '.ponytail-panel{box-sizing:border-box;padding:24px;max-width:980px;font-size:14px;line-height:1.5;color:var(--dsw-alias-label-primary,#e8e8ea)}',
+  '.ponytail-panel{box-sizing:border-box;padding:20px 24px;max-width:100%;font-size:14px;line-height:1.5;color:var(--dsw-alias-label-primary,#e8e8ea)}',
   // 侧边栏高度受限：整块面板自己滚动，底部内容不会被裁掉也拖不动。
   '.ponytail-dashboard{height:100%;max-height:100vh;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:32px}',
   '.ponytail-link{background:none;border:0;padding:0;font:inherit;color:var(--dsw-alias-brand-primary,#4c8dff);cursor:pointer;text-align:left}',
@@ -204,8 +204,12 @@ const STYLE = [
   '.ponytail-filtergrid{display:flex;flex-wrap:wrap;gap:14px;margin-top:20px}',
   '.ponytail-filter{display:flex;flex-direction:column;gap:6px;min-width:200px;max-width:100%}',
   '.ponytail-tablewrap{overflow-x:auto;margin-top:18px;border:1px solid var(--dsw-alias-border-l4,#3a3a42);border-radius:10px;background:var(--dsw-alias-bg-layer-3,#26262c)}',
-  '.ponytail-table{width:100%;min-width:560px;border-collapse:collapse;font-size:14px}',
+  '.ponytail-table{width:100%;min-width:0;table-layout:auto;border-collapse:collapse;font-size:14px}',
   '.ponytail-table th,.ponytail-table td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l4,#3a3a42);white-space:normal;word-break:break-word}',
+  // 数字列不折行、等宽数字；标题列给足宽度，避免“（未命名会话）”竖排挤成一列。
+  '.ponytail-num{white-space:nowrap;font-variant-numeric:tabular-nums}',
+  '.ponytail-titlecell{display:inline-block;min-width:180px;max-width:100%}',
+  '.ponytail-path{word-break:break-all;min-width:140px;display:inline-block}',
   '.ponytail-table tbody tr:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,130,135,.12))}',
   '.ponytail-table th{font-weight:600;color:var(--dsw-alias-label-secondary,#a5a5ad)}',
   '.ponytail-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;white-space:nowrap}',
@@ -928,7 +932,18 @@ function rangeWindowMs(range) {
   return null;
 }
 
-function Dashboard({ remote, openSession }) {
+// session.list 只给元数据；用户给会话起的名字在 host 的 sessions 快照里。
+// 纯函数：标题映射只填空，不覆盖已有值，也不改动其它字段。
+function applyTitles(rows, titles) {
+  if (!Array.isArray(rows) || !titles || typeof titles !== 'object') return rows;
+  for (const row of rows) {
+    const title = titles[row.sessionId];
+    if (typeof title === 'string' && title.trim()) row.title = title.trim();
+  }
+  return rows;
+}
+
+function Dashboard({ remote, connection, openSession }) {
   const [history, setHistory] = React.useState(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -956,6 +971,18 @@ function Dashboard({ remote, openSession }) {
         project: request.project,
         onProgress: (p) => { if (current()) setProgress(p); },
       });
+      // session.list 只给元数据；用户给会话起的名字在 host 的 sessions 快照里。
+      // 标题读取失败不影响用量读取，只是回落到元数据里的标题/占位。
+      if (connection && connection.rpc && typeof connection.rpc.call === 'function') {
+        try {
+          const titles = await connection.rpc.call('/api', 'ponytail/titles', {}, controller.signal);
+          if (titles && titles.ok === true && titles.value && typeof titles.value.titles === 'object') {
+            applyTitles(result.rows, titles.value.titles);
+          }
+        } catch (caught) {
+          if (caught && caught.name === 'AbortError') return;
+        }
+      }
       if (current()) {
         setHistory(result);
         setCatalogProjects(result.projects);
@@ -985,27 +1012,28 @@ function Dashboard({ remote, openSession }) {
   const dailyRows = [...days].sort(([a],[b]) => b.localeCompare(a)).map(([day, sessions]) => {
     const group = aggregate(sessions);
     const count = key => group.counted ? formatCount(group.totals[key]) : '不可用';
-    return [formatDayLabel(day), sessions.length, `${group.counted}/${sessions.length}`, count('inputTokens'), count('outputTokens'), group.counted ? formatDuration(group.totals.activeMs) : '不可用', count('turns')];
+    return [formatDayLabel(day), h('span', {className:'ponytail-num'}, sessions.length), h('span', {className:'ponytail-num'}, `${group.counted}/${sessions.length}`), h('span', {className:'ponytail-num'}, count('inputTokens')), h('span', {className:'ponytail-num'}, count('outputTokens')), h('span', {className:'ponytail-num'}, group.counted ? formatDuration(group.totals.activeMs) : '不可用'), h('span', {className:'ponytail-num'}, count('turns'))];
   });
   async function open(id) {
     try {await openSession(id);} catch(caught) {setError(caught.message || '打开会话失败，请重试。');}
   }
   const sessionRows = rows.map(row => [
-    h('button', {
-      type: 'button',
-      className: 'ponytail-link',
-      disabled: !row.sessionId || typeof openSession !== 'function',
-      title: '打开这个会话',
-      onClick: () => void open(row.sessionId),
-    }, row.title),
+    h('span', {className:'ponytail-titlecell'},
+      h('button', {
+        type: 'button',
+        className: 'ponytail-link',
+        disabled: !row.sessionId || typeof openSession !== 'function',
+        title: '打开这个会话',
+        onClick: () => void open(row.sessionId),
+      }, row.title)),
     h('span', {className:'ponytail-id'}, row.sessionId || '—'),
-    row.updatedAtMs === null ? '无更新日期' : new Date(row.updatedAtMs).toLocaleString('zh-CN'),
-    row.project || row.cwd || '未标注',
+    h('span', {className:'ponytail-num'}, row.updatedAtMs === null ? '无更新日期' : new Date(row.updatedAtMs).toLocaleString('zh-CN')),
+    h('span', {className:'ponytail-path'}, row.project || row.cwd || '未标注'),
     // Usage cells follow the same gate as loadHistory: stats is only set when usage
     // was actually reported, so a never-measured session stays Unavailable.
-    row.stats ? formatCount(row.stats.inputTokens) : '不可用',
-    row.stats ? formatCount(row.stats.outputTokens) : '不可用',
-    row.stats ? formatCount(row.stats.turns) : '不可用',
+    h('span', {className:'ponytail-num'}, row.stats ? formatCount(row.stats.inputTokens) : '不可用'),
+    h('span', {className:'ponytail-num'}, row.stats ? formatCount(row.stats.outputTokens) : '不可用'),
+    h('span', {className:'ponytail-num'}, row.stats ? formatCount(row.stats.turns) : '不可用'),
     usageStatusLabel(row),
   ]);
   const rangeOptions = RANGE_OPTIONS.map(option => h('option', {key:option.id, value:option.id}, option.label));
@@ -1111,14 +1139,14 @@ function apply(ctx) {
     });
 
     // 4. Dashboard sidebar row + keyed panel.
-    client.inject(['slots', 'remote', 'remote.session', 'layout', 'uiWorkspace'], (services) => {
+    client.inject(['slots', 'remote', 'remote.session', 'layout', 'uiWorkspace', 'connection'], (services) => {
       services.slots.inject('sidebar.panellist', () => services.slots.register({
         name: 'sidebar.panellist',
         id: DASHBOARD_ID,
         key: DASHBOARD_ID,
         order: 50,
         label: () => t('title'),
-        inject: () => ({ remote: services.remote, openSession: async (id) => {
+        inject: () => ({ remote: services.remote, connection: services.connection, openSession: async (id) => {
           // Await the native open before closing the panel: Dashboard's try/catch must
           // see a rejection instead of a discarded promise.
           if (services.uiWorkspace && typeof services.uiWorkspace.openSession === 'function') await services.uiWorkspace.openSession(id);
@@ -1132,7 +1160,7 @@ function apply(ctx) {
         key: DASHBOARD_ID,
         order: 50,
         label: () => t('title'),
-        inject: () => ({ remote: services.remote, openSession: async (id) => {
+        inject: () => ({ remote: services.remote, connection: services.connection, openSession: async (id) => {
           if (services.uiWorkspace && typeof services.uiWorkspace.openSession === 'function') await services.uiWorkspace.openSession(id);
           if (services.layout && typeof services.layout.selectPanel === 'function') services.layout.selectPanel(null);
         } }),
@@ -1141,8 +1169,10 @@ function apply(ctx) {
   });
 }
 
-return { apply, SettingsCard, StatusBand, Dashboard, loadHistory, isForeignProject };
+return { apply, SettingsCard, StatusBand, Dashboard, loadHistory, isForeignProject, applyTitles };
 } });
+
+
 
 
 
