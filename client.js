@@ -146,6 +146,10 @@ function abortError() {
 
 const STYLE = [
   '.ponytail-panel{box-sizing:border-box;padding:24px;max-width:980px;font-size:14px;line-height:1.5;color:var(--dsw-alias-label-primary,#e8e8ea)}',
+  // 侧边栏高度受限：整块面板自己滚动，底部内容不会被裁掉也拖不动。
+  '.ponytail-dashboard{height:100%;max-height:100vh;overflow-y:auto;overflow-x:hidden;min-height:0;padding-bottom:32px}',
+  '.ponytail-link{background:none;border:0;padding:0;font:inherit;color:var(--dsw-alias-brand-primary,#4c8dff);cursor:pointer;text-align:left}',
+  '.ponytail-link:hover{text-decoration:underline}',
   '@media (max-width:480px){.ponytail-panel{padding:32px 16px}}',
   '.ponytail-h{margin:0;font-size:18px;font-weight:600;letter-spacing:.01em}',
   '.ponytail-sub{margin:6px 0 0;font-size:14px;color:var(--dsw-alias-label-secondary,#a5a5ad);max-width:70ch}',
@@ -200,10 +204,11 @@ const STYLE = [
   '.ponytail-filtergrid{display:flex;flex-wrap:wrap;gap:14px;margin-top:20px}',
   '.ponytail-filter{display:flex;flex-direction:column;gap:6px;min-width:200px;max-width:100%}',
   '.ponytail-tablewrap{overflow-x:auto;margin-top:18px;border:1px solid var(--dsw-alias-border-l4,#3a3a42);border-radius:10px;background:var(--dsw-alias-bg-layer-3,#26262c)}',
-  '.ponytail-table{width:100%;min-width:760px;border-collapse:collapse;font-size:14px}',
-  '.ponytail-table th,.ponytail-table td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l4,#3a3a42);white-space:nowrap}',
+  '.ponytail-table{width:100%;min-width:560px;border-collapse:collapse;font-size:14px}',
+  '.ponytail-table th,.ponytail-table td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l4,#3a3a42);white-space:normal;word-break:break-word}',
+  '.ponytail-table tbody tr:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,130,135,.12))}',
   '.ponytail-table th{font-weight:600;color:var(--dsw-alias-label-secondary,#a5a5ad)}',
-  '.ponytail-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}',
+  '.ponytail-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;white-space:nowrap}',
   '.ponytail-summary{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:16px;font-size:14px}',
   '.ponytail-muted{color:var(--dsw-alias-label-secondary,#a5a5ad)}',
 ].join('');
@@ -986,17 +991,22 @@ function Dashboard({ remote, openSession }) {
     try {await openSession(id);} catch(caught) {setError(caught.message || '打开会话失败，请重试。');}
   }
   const sessionRows = rows.map(row => [
-    row.title, h('span', {className:'ponytail-id'}, row.sessionId || '—'),
+    h('button', {
+      type: 'button',
+      className: 'ponytail-link',
+      disabled: !row.sessionId || typeof openSession !== 'function',
+      title: '打开这个会话',
+      onClick: () => void open(row.sessionId),
+    }, row.title),
+    h('span', {className:'ponytail-id'}, row.sessionId || '—'),
     row.updatedAtMs === null ? '无更新日期' : new Date(row.updatedAtMs).toLocaleString('zh-CN'),
     row.project || row.cwd || '未标注',
     // Usage cells follow the same gate as loadHistory: stats is only set when usage
     // was actually reported, so a never-measured session stays Unavailable.
     row.stats ? formatCount(row.stats.inputTokens) : '不可用',
     row.stats ? formatCount(row.stats.outputTokens) : '不可用',
-    row.stats ? formatDuration(row.stats.activeMs) : '不可用',
     row.stats ? formatCount(row.stats.turns) : '不可用',
     usageStatusLabel(row),
-    h('button', {type:'button', className:'ponytail-button', disabled:!row.sessionId || typeof openSession !== 'function', 'aria-label':`打开 ${row.title}`, onClick:() => void open(row.sessionId)}, '打开')
   ]);
   const rangeOptions = RANGE_OPTIONS.map(option => h('option', {key:option.id, value:option.id}, option.label));
   const projectOptions = [h('option', {key:'all', value:'all'}, '全部项目'), ...catalogProjects.map(value => h('option', {key:value, value}, value))];
@@ -1015,16 +1025,16 @@ function Dashboard({ remote, openSession }) {
     h('div', {className:'ponytail-actions'}, h('button', {type:'button', className:'ponytail-button', disabled:loading, onClick:() => setRefreshNonce(nonce => nonce + 1)}, loading ? '读取中…' : '刷新')),
     // While a read runs the previous selection's numbers stay hidden — stale totals are
     // never shown as current.
-    loading ? h('p', {role:'status', className:'ponytail-status'}, progress ? `正在读取历史：已解析 ${progress.available + progress.failed} / ${progress.total} 个选中会话（共 ${progress.catalogTotal} 个 DSH 会话）。` : '正在读取会话历史…') : null,
+    loading ? h('p', {role:'status', className:'ponytail-status'}, progress ? `正在读取历史：已解析 ${progress.available + progress.failed} / ${progress.total} 个选中会话（共 ${progress.catalogTotal} 个会话）。` : '正在读取会话历史…') : null,
     error ? h('p', {role:'alert', className:'ponytail-alert'}, error) : null,
     !loading && history ? h('div', null,
       h('p', {className:'ponytail-summary'}, summaryText),
       // Coverage is about the selected sessions and the profile catalog only — it never
       // claims all-profile usage totals (unselected sessions were not read).
-      h('p', {className:'ponytail-note'}, `覆盖：${history.total} 个选中会话中有 ${summary.counted} 个带用量上报（本次筛选读到 ${history.available} / ${history.total}；共 ${history.catalogTotal} 个 DSH 会话（已排除豆包客户端与测试探针））。`),
+      h('p', {className:'ponytail-note'}, `覆盖：${history.total} 个选中会话中有 ${summary.counted} 个带用量上报（本次筛选读到 ${history.available} / ${history.total}；共 ${history.catalogTotal} 个会话）。`),
       history.total === 0 ? h('p', {className:'ponytail-note'}, emptyCopy) : null,
       usageTable('按会话最后更新日期', ['日期','会话数','有用量','输入','输出','回合耗时','回合数'], dailyRows),
-      usageTable('会话', ['标题','会话 ID','更新时间','项目','输入','输出','回合耗时','回合数','用量状态','操作'], sessionRows),
+      usageTable('会话', ['标题','会话 ID','更新时间','项目','输入','输出','回合数','用量状态'], sessionRows),
       h('p', {className:'ponytail-note'}, '日期筛选按会话最后一次更新的时间选取；时间窗口在读取开始时确定，没有更新日期的会话只会在“全部”下出现。只读取选中的会话——数字覆盖整会话，回合耗时包含工具调用与审批等待。缺失用量保持为不可用。已保存会话没有历史测试状态；唯一的测试证据是本进程最近记录过的测试命令。成本与节省不做估算。')
     ) : null
   );
