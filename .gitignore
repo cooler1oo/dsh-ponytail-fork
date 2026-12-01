@@ -4,3 +4,5 @@
 *.lock
 .DS_Store
 node_modules/
+DELIVERY.md
+docs/DELIVERY.md
